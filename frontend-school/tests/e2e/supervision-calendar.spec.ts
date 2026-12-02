@@ -266,6 +266,16 @@ for (const width of [320, 1440]) {
 			await expect(schedule.getByText(/^\+\d+$/)).toHaveCount(0);
 			const busyBounds = (await busyDay.boundingBox())!;
 			const otherBounds = (await otherDay.boundingBox())!;
+			const rem = await page.evaluate(() =>
+				Number.parseFloat(getComputedStyle(document.documentElement).fontSize)
+			);
+			const emptyRowHeight = rem * (width === 320 ? 4 : 6.25);
+			for (const date of ['2026-10-04', '2026-10-11']) {
+				const emptyDay = schedule.locator(`[data-supervision-day="${date}"]`);
+				const height = await emptyDay.evaluate((element) => element.getBoundingClientRect().height);
+				expect(Math.abs(height - emptyRowHeight)).toBeLessThanOrEqual(1);
+				expect(busyBounds.height).toBeGreaterThan(height);
+			}
 			if (width === 320) {
 				expect(busyBounds.y + busyBounds.height).toBeLessThanOrEqual(otherBounds.y);
 				await busyDay.tap({ position: { x: busyBounds.width - 12, y: busyBounds.height - 12 } });

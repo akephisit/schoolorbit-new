@@ -537,6 +537,7 @@
 
 	.staff-day {
 		display: grid;
+		min-block-size: 4rem;
 		grid-template-columns: 6.5rem minmax(0, 1fr);
 		align-items: start;
 	}
@@ -565,6 +566,7 @@
 		}
 
 		.staff-day {
+			min-block-size: 6.25rem;
 			grid-row: 1;
 			grid-template-columns: minmax(0, 1fr);
 			align-content: start;
