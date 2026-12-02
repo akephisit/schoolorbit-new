@@ -42,7 +42,9 @@ function supervisionMenu(items = [supervisionMenuItem]): MenuGroup[] {
 function booking(
 	value: number,
 	status: SupervisionCalendarEntry['status'],
-	observedDisplayName: string
+	observedDisplayName: string,
+	date = observedDate,
+	[start, end] = ['01:30', '02:20']
 ): SupervisionCalendarEntry {
 	return {
 		id: id(value),
@@ -55,8 +57,8 @@ function booking(
 			{
 				id: id(value + 10),
 				position: 1,
-				observedAt: '2026-10-01T01:30:00Z',
-				endsAt: '2026-10-01T02:20:00Z',
+				observedAt: `${date}T${start}:00Z`,
+				endsAt: `${date}T${end}:00Z`,
 				periodLabel: 'คาบ 1'
 			}
 		]
@@ -166,6 +168,105 @@ test('staff without grants can discover the calendar and read only the selected 
 	expect(api.reads.filter((read) => read.startsWith('/api/supervision/'))).toEqual([]);
 	expect(api.writes.filter((write) => write.includes('/api/supervision/'))).toEqual([]);
 });
+
+for (const width of [320, 1440]) {
+	test.describe(`staff calendar at ${width}px`, () => {
+		test.use({ viewport: { width, height: 860 }, hasTouch: width === 320 });
+
+		test('shows every teacher and time on their calendar date before selecting it', async ({
+			page
+		}, testInfo) => {
+			await mock(page, { permissions: [], term: true });
+			const busyDate = '2026-10-02';
+			const otherDate = '2026-10-03';
+			const longName = 'ครู ปภัสสร วัฒนานันทวงศ์สิริวรเกียรติกุลทดสอบชื่อยาว';
+			const split = booking(43, 'confirmed', 'ครู ณัฐวุฒิ', busyDate, ['03:15', '04:05']);
+			split.periods.push({
+				id: id(63),
+				position: 2,
+				observedAt: `${busyDate}T06:00:00Z`,
+				endsAt: `${busyDate}T06:50:00Z`,
+				periodLabel: 'คาบ 5'
+			});
+			const items = [
+				booking(45, 'confirmed', 'ครู พิมพ์ชนก', busyDate, ['07:30', '08:20']),
+				booking(42, 'requested', longName, busyDate, ['02:30', '03:10']),
+				booking(46, 'confirmed', 'ครู ชลธิชา', otherDate, ['04:30', '05:20']),
+				booking(41, 'confirmed', 'ครู มานะ', busyDate, ['01:30', '02:20']),
+				booking(44, 'requested', 'ครู สุรีย์', busyDate, ['05:10', '06:00']),
+				split
+			];
+			await page.route(
+				(url) => url.pathname === calendarApiPath,
+				(route) => route.fulfill({ json: { success: true, data: { items } } })
+			);
+			await page.goto(`${path('calendar')}&academicTermId=${term}`);
+
+			const schedule = page.getByTestId('supervision-calendar-schedule');
+			const busyDay = schedule.locator(`[data-supervision-day="${busyDate}"]`);
+			const otherDay = schedule.locator(`[data-supervision-day="${otherDate}"]`);
+			const rows = busyDay.getByRole('listitem');
+			const expected = [
+				['ครู มานะ', '08:30–09:20 น.'],
+				[longName, '09:30–10:10 น.'],
+				['ครู ณัฐวุฒิ', '10:15–11:05 น.', '13:00–13:50 น.'],
+				['ครู สุรีย์', '12:10–13:00 น.'],
+				['ครู พิมพ์ชนก', '14:30–15:20 น.']
+			];
+			await expect(busyDay.getByRole('button')).toHaveAttribute('aria-pressed', 'false');
+			await expect(rows).toHaveCount(expected.length);
+			for (const [index, labels] of expected.entries()) {
+				for (const label of labels) {
+					const text = rows.nth(index).getByText(label, { exact: true });
+					await expect(text).toBeVisible();
+					expect(
+						await text.evaluate((element) => {
+							const cell = element.closest('[data-supervision-day]')!;
+							const bounds = cell.getBoundingClientRect();
+							const range = document.createRange();
+							range.selectNodeContents(element);
+							return [...range.getClientRects()].every(
+								(rect) =>
+									rect.left >= bounds.left &&
+									rect.right <= bounds.right &&
+									rect.top >= bounds.top &&
+									rect.bottom <= bounds.bottom
+							);
+						})
+					).toBe(true);
+				}
+			}
+			await expect(otherDay.getByText('ครู ชลธิชา', { exact: true })).toBeVisible();
+			await expect(otherDay.getByText('11:30–12:20 น.', { exact: true })).toBeVisible();
+			await expect(schedule.getByText(/^\+\d+$/)).toHaveCount(0);
+			const busyBounds = (await busyDay.boundingBox())!;
+			const otherBounds = (await otherDay.boundingBox())!;
+			if (width === 320) {
+				expect(busyBounds.y + busyBounds.height).toBeLessThanOrEqual(otherBounds.y);
+				await busyDay.tap({ position: { x: busyBounds.width - 12, y: busyBounds.height - 12 } });
+			} else {
+				expect(busyBounds.y).toBe(otherBounds.y);
+				await busyDay.getByRole('button').press('Enter');
+			}
+			await expect(busyDay.getByRole('button')).toHaveAttribute('aria-pressed', 'true');
+			await expect(schedule.getByRole('region').getByText(longName, { exact: true })).toBeVisible();
+			await expect(rows).toHaveCount(expected.length);
+
+			for (const theme of ['light', 'dark']) {
+				await page.evaluate(
+					(value) => document.documentElement.classList.toggle('dark', value === 'dark'),
+					theme
+				);
+				expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+					true
+				);
+				await busyDay.screenshot({
+					path: testInfo.outputPath(`staff-calendar-${width}-${theme}.png`)
+				});
+			}
+		});
+	});
+}
 
 test('protected Sidebar links retain their own context when published options fail', async ({
 	page
