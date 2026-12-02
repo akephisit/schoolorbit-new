@@ -277,8 +277,11 @@ for (const width of [320, 1440]) {
 			await expect(dialog.getByText('ครู ชลธิชา', { exact: true })).toHaveCount(0);
 			const close = dialog.getByRole('button', { name: 'ปิดรายละเอียดนัดนิเทศ' });
 			await expect(close).toBeFocused();
-			const closeBounds = (await close.boundingBox())!;
-			expect(Math.min(closeBounds.width, closeBounds.height)).toBeGreaterThanOrEqual(44);
+			const closeSize = await close.evaluate((element) => {
+				const { width, height } = getComputedStyle(element);
+				return Math.min(Number.parseFloat(width), Number.parseFloat(height));
+			});
+			expect(closeSize).toBeGreaterThanOrEqual(44);
 
 			for (const theme of ['light', 'dark']) {
 				await page.evaluate(

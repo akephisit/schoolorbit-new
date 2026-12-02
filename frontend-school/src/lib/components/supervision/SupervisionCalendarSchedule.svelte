@@ -406,13 +406,13 @@
 			}}
 		>
 			{#if detailsOpen}
-				<Dialog.Header class="relative shrink-0 border-b px-4 py-3 pr-16 text-left">
+				<Dialog.Header class="relative shrink-0 border-b px-4 py-3 pr-[64px] text-left">
 					<Dialog.Title>นัดนิเทศ {savedScheduleDateLabel(activeDate)}</Dialog.Title>
 					<Dialog.Description>เวลาไทย</Dialog.Description>
 					<Dialog.Close
 						class={cn(
 							buttonVariants({ variant: 'ghost', size: 'icon-lg' }),
-							'absolute top-1.5 right-2 size-11'
+							'absolute top-1.5 right-2 size-[44px]'
 						)}
 						aria-label="ปิดรายละเอียดนัดนิเทศ"
 					>
