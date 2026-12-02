@@ -37,6 +37,7 @@
 		view,
 		selectedDate = $bindable(''),
 		monthDate,
+		scheduleScope = '',
 		ondatechange,
 		loading = false,
 		error = false,
@@ -51,6 +52,7 @@
 		view: 'requests' | 'evaluate' | 'staff';
 		selectedDate?: string;
 		monthDate?: string;
+		scheduleScope?: string;
 		ondatechange?: (date: string) => void;
 		loading?: boolean;
 		error?: boolean;
@@ -67,11 +69,12 @@
 		day: 'numeric',
 		month: 'short'
 	});
+	type DaySelection = { date: string; scope: string };
 	let todayDate = $state(schoolCivilDate());
 	let grid = $state<HTMLDivElement>();
-	let focusDate = $state('');
-	let detailsRequest = $state.raw<{ date: string; fromMonth: string; bookings: Booking[] }>();
-	let detailsReturnDate = '';
+	let focusRequest = $state.raw<DaySelection>();
+	let detailsRequest = $state.raw<DaySelection & { fromMonth: string; bookings: Booking[] }>();
+	let detailsReturnFocus: DaySelection | undefined;
 	const activeDate = $derived(selectedDate || todayDate);
 	const bookingsByDate = $derived(calendarBookingsByDate(bookings));
 	const bookingsForDay = $derived(bookingsByDate.get(activeDate) ?? []);
@@ -81,6 +84,7 @@
 		!loading &&
 			!error &&
 			detailsRequest?.date === activeDate &&
+			detailsRequest.scope === scheduleScope &&
 			detailsRequest.fromMonth === month &&
 			detailsRequest.bookings === bookings &&
 			bookingsForDay.length > 0
@@ -127,24 +131,35 @@
 
 	$effect.pre(() => {
 		if (!detailsRequest) return;
-		const { date, fromMonth, bookings: source } = detailsRequest;
+		const { date, scope, fromMonth, bookings: source } = detailsRequest;
+		if (error || scope !== scheduleScope) {
+			detailsRequest = undefined;
+			return;
+		}
 		const requestedMonth = date.slice(0, 7);
 		const crossingMonth = fromMonth !== requestedMonth;
-		if (!error && crossingMonth && month === fromMonth && bookings === source && !loading) return;
-		if (error || month !== requestedMonth || date !== activeDate) {
+		if (crossingMonth && month === fromMonth && bookings === source && !loading) return;
+		if (month !== requestedMonth || date !== activeDate) {
 			detailsRequest = undefined;
 		} else if (crossingMonth) {
 			if (!loading)
-				detailsRequest = bookingsForDay.length ? { date, fromMonth: month, bookings } : undefined;
+				detailsRequest = bookingsForDay.length
+					? { date, scope, fromMonth: month, bookings }
+					: undefined;
 		} else if (loading || bookings !== source) {
 			detailsRequest = undefined;
 		}
 	});
 
 	$effect(() => {
-		if (!focusDate || !grid || loading || activeDate !== focusDate) return;
-		if (!detailsOpen && document.activeElement === document.body) focusDay(focusDate);
-		focusDate = '';
+		if (!focusRequest) return;
+		if (focusRequest.scope !== scheduleScope) {
+			focusRequest = undefined;
+			return;
+		}
+		if (!grid || loading || activeDate !== focusRequest.date) return;
+		if (!detailsOpen && document.activeElement === document.body) focusDay(focusRequest.date);
+		focusRequest = undefined;
 	});
 
 	function focusDay(date: string) {
@@ -158,11 +173,13 @@
 		if (view === 'staff') {
 			detailsRequest =
 				anchor && bookingsByDate.get(date)?.length
-					? { date, fromMonth: month, bookings }
+					? { date, scope: scheduleScope, fromMonth: month, bookings }
 					: undefined;
 		}
-		focusDate =
-			ondatechange && anchor === document.activeElement && date.slice(0, 7) !== month ? date : '';
+		focusRequest =
+			ondatechange && anchor === document.activeElement && date.slice(0, 7) !== month
+				? { date, scope: scheduleScope }
+				: undefined;
 		if (ondatechange) ondatechange(date);
 		else selectedDate = date;
 	}
@@ -379,27 +396,36 @@
 		<Dialog.Content
 			class="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0"
 			showCloseButton={false}
-			onOpenAutoFocus={() => (detailsReturnDate = activeDate)}
+			onOpenAutoFocus={() => {
+				detailsReturnFocus = { date: activeDate, scope: scheduleScope };
+			}}
 			onCloseAutoFocus={(event) => {
 				event.preventDefault();
-				if (detailsReturnDate === activeDate) focusDay(detailsReturnDate);
+				if (detailsReturnFocus?.date === activeDate && detailsReturnFocus.scope === scheduleScope)
+					focusDay(detailsReturnFocus.date);
 			}}
 		>
 			{#if detailsOpen}
-				<Dialog.Header class="relative shrink-0 border-b px-4 py-3 pr-12 text-left">
+				<Dialog.Header class="relative shrink-0 border-b px-4 py-3 pr-16 text-left">
 					<Dialog.Title>นัดนิเทศ {savedScheduleDateLabel(activeDate)}</Dialog.Title>
 					<Dialog.Description>เวลาไทย</Dialog.Description>
 					<Dialog.Close
 						class={cn(
-							buttonVariants({ variant: 'ghost', size: 'icon-sm' }),
-							'absolute top-2.5 right-2.5'
+							buttonVariants({ variant: 'ghost', size: 'icon-lg' }),
+							'absolute top-1.5 right-2 size-11'
 						)}
 						aria-label="ปิดรายละเอียดนัดนิเทศ"
 					>
 						<X aria-hidden="true" />
 					</Dialog.Close>
 				</Dialog.Header>
-				<div class="min-h-0 overflow-y-auto overscroll-contain px-4 pb-4">
+				<!-- svelte-ignore a11y_no_noninteractive_tabindex (Native scroll regions need keyboard focus for arrow and page navigation.) -->
+				<div
+					class="min-h-0 overflow-y-auto overscroll-contain px-4 pb-4 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-hidden"
+					tabindex="0"
+					role="region"
+					aria-label="รายการนัดนิเทศ"
+				>
 					{@render bookingList()}
 				</div>
 			{/if}

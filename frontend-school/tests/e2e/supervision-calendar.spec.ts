@@ -193,7 +193,7 @@ test('staff without grants can discover the calendar and read only the selected 
 
 for (const width of [320, 1440]) {
 	test.describe(`staff calendar at ${width}px`, () => {
-		test.use({ viewport: { width, height: 860 }, hasTouch: width === 320 });
+		test.use({ viewport: { width, height: width === 320 ? 490 : 860 }, hasTouch: width === 320 });
 
 		test('shows every teacher and time on their calendar date before selecting it', async ({
 			page
@@ -277,6 +277,8 @@ for (const width of [320, 1440]) {
 			await expect(dialog.getByText('ครู ชลธิชา', { exact: true })).toHaveCount(0);
 			const close = dialog.getByRole('button', { name: 'ปิดรายละเอียดนัดนิเทศ' });
 			await expect(close).toBeFocused();
+			const closeBounds = (await close.boundingBox())!;
+			expect(Math.min(closeBounds.width, closeBounds.height)).toBeGreaterThanOrEqual(44);
 
 			for (const theme of ['light', 'dark']) {
 				await page.evaluate(
@@ -289,6 +291,20 @@ for (const width of [320, 1440]) {
 				await dialog.screenshot({
 					path: testInfo.outputPath(`staff-calendar-details-${width}-${theme}.png`)
 				});
+			}
+			if (width === 320) {
+				const scrollArea = dialog.getByRole('region', { name: 'รายการนัดนิเทศ' });
+				await close.press('Tab');
+				await expect(scrollArea).toBeFocused();
+				expect(await scrollArea.evaluate((element) => element.scrollHeight)).toBeGreaterThan(
+					await scrollArea.evaluate((element) => element.clientHeight)
+				);
+				await scrollArea.press('PageDown');
+				await expect
+					.poll(() => scrollArea.evaluate((element) => element.scrollTop))
+					.toBeGreaterThan(0);
+				await scrollArea.press('Shift+Tab');
+				await expect(close).toBeFocused();
 			}
 			await close.press('Escape');
 			await expect(dialog).toHaveCount(0);
@@ -459,6 +475,69 @@ test('month changes supersede a delayed read and a failed month can retry in pla
 	await expect(page).toHaveURL(/month=2026-12/);
 	await expect(schedule.getByText('ครู เดือนธันวาคม', { exact: true })).toBeVisible();
 	await expect(dialog).toHaveCount(0);
+});
+
+test('switching term cancels booked day details while the destination month is loading', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 390, height: 900 });
+	await mock(page, { permissions: [], term: true });
+	const overflowDate = '2026-11-02';
+	const destinationRead = Promise.withResolvers<void>();
+	const releaseDestination = Promise.withResolvers<void>();
+	const oldTermReadFinished = Promise.withResolvers<void>();
+	await page.route(
+		(url) => url.pathname === calendarApiPath,
+		async (route) => {
+			const params = new URL(route.request().url()).searchParams;
+			const hasTerm = params.get('academicTermId') === term;
+			const waiting = params.get('fromDate') === '2026-11-01' && !hasTerm;
+			if (waiting) {
+				destinationRead.resolve();
+				await releaseDestination.promise;
+			}
+			const name = hasTerm ? 'ครู เฉพาะภาคเรียน' : 'ครู ทั้งปี';
+			try {
+				await route.fulfill({
+					json: { success: true, data: { items: [booking(47, 'confirmed', name, overflowDate)] } }
+				});
+			} finally {
+				if (waiting) oldTermReadFinished.resolve();
+			}
+		}
+	);
+
+	const schedule = page.getByTestId('supervision-calendar-schedule');
+	const dialog = page.getByRole('dialog', { name: /^นัดนิเทศ/ });
+	const day = schedule.locator(`[data-calendar-date="${overflowDate}"]`);
+	await page.goto(path('calendar'));
+	await expect(schedule.getByText('ครู ทั้งปี', { exact: true })).toBeVisible();
+	try {
+		await day.click();
+		await expect(page).toHaveURL(/month=2026-11/);
+		await expect(schedule).toHaveAttribute('aria-busy', 'true');
+		await destinationRead.promise;
+		await page.getByTestId('academic-context-mobile-trigger').click();
+		await page.getByLabel('เลือกภาคเรียน (มือถือ)', { exact: true }).click();
+		await page.getByRole('option', { name: /ภาคเรียนที่ 1/ }).click();
+		await expect(page).toHaveURL(
+			(url) =>
+				url.searchParams.get('academicTermId') === term &&
+				url.searchParams.get('month') === '2026-11' &&
+				url.searchParams.get('date') === overflowDate
+		);
+		await expect(schedule.getByText('ครู เฉพาะภาคเรียน', { exact: true })).toBeVisible();
+		await expect(day).toHaveAttribute('aria-pressed', 'true');
+		await expect(dialog).toHaveCount(0);
+	} finally {
+		releaseDestination.resolve();
+	}
+	await oldTermReadFinished.promise;
+	await expect(schedule.getByText('ครู ทั้งปี', { exact: true })).toHaveCount(0);
+	await expect(dialog).toHaveCount(0);
+	await day.click();
+	await expect(dialog.getByText('ครู เฉพาะภาคเรียน', { exact: true })).toBeVisible();
+	await expect(dialog.getByText('ครู ทั้งปี', { exact: true })).toHaveCount(0);
 });
 
 test('a non-staff session cannot load either supervision entry point', async ({ page }) => {
