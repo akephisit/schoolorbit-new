@@ -1,5 +1,5 @@
 <script lang="ts" generics="Booking extends CalendarScheduleBooking">
-	import { ChevronLeft, ChevronRight } from '@lucide/svelte';
+	import { ChevronLeft, ChevronRight, X } from '@lucide/svelte';
 	import { addMonths, parseISO } from 'date-fns';
 	import type { Snippet } from 'svelte';
 	import { PageState } from '#lib/components/app-state/index.js';
@@ -7,8 +7,9 @@
 		type CalendarDisplayEvent
 	} from '#lib/components/calendar/CalendarMonthGrid.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
-	import { Button } from '#lib/components/ui/button/index.js';
+	import { Button, buttonVariants } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
+	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import { schoolCivilDate } from '#lib/supervision/booking-range.js';
 	import { supervisionStatusLabel } from '#lib/supervision/supervision-presentation.js';
@@ -36,6 +37,7 @@
 		view,
 		selectedDate = $bindable(''),
 		monthDate,
+		scheduleScope = '',
 		ondatechange,
 		loading = false,
 		error = false,
@@ -50,6 +52,7 @@
 		view: 'requests' | 'evaluate' | 'staff';
 		selectedDate?: string;
 		monthDate?: string;
+		scheduleScope?: string;
 		ondatechange?: (date: string) => void;
 		loading?: boolean;
 		error?: boolean;
@@ -66,13 +69,26 @@
 		day: 'numeric',
 		month: 'short'
 	});
+	type DaySelection = { date: string; scope: string };
 	let todayDate = $state(schoolCivilDate());
 	let grid = $state<HTMLDivElement>();
-	let focusDate = $state('');
+	let focusRequest = $state.raw<DaySelection>();
+	let detailsRequest = $state.raw<DaySelection & { fromMonth: string; bookings: Booking[] }>();
+	let detailsReturnFocus: DaySelection | undefined;
 	const activeDate = $derived(selectedDate || todayDate);
 	const bookingsByDate = $derived(calendarBookingsByDate(bookings));
 	const bookingsForDay = $derived(bookingsByDate.get(activeDate) ?? []);
 	const monthStart = $derived(monthDate ?? monthRange(activeDate).from);
+	const month = $derived(monthStart.slice(0, 7));
+	const detailsOpen = $derived(
+		!loading &&
+			!error &&
+			detailsRequest?.date === activeDate &&
+			detailsRequest.scope === scheduleScope &&
+			detailsRequest.fromMonth === month &&
+			detailsRequest.bookings === bookings &&
+			bookingsForDay.length > 0
+	);
 	const staffWeeks = $derived(view === 'staff' ? buildCalendarMonthWeeks(monthStart, []) : []);
 	const { events, pendingRequests, cycleIds } = $derived.by(() => {
 		const events: CalendarDisplayEvent[] = [];
@@ -110,28 +126,60 @@
 		)
 	);
 	const selectedDayEmptyLabel = $derived(
-		view === 'staff'
-			? 'ไม่มีคาบนิเทศในวันที่เลือก'
-			: view === 'evaluate'
-				? 'ไม่มีรายการนิเทศที่ได้รับมอบหมายในวันนี้'
-				: 'ไม่มีรายการจองนิเทศในวันนี้'
+		view === 'evaluate' ? 'ไม่มีรายการนิเทศที่ได้รับมอบหมายในวันนี้' : 'ไม่มีรายการจองนิเทศในวันนี้'
 	);
 
-	$effect(() => {
-		if (!focusDate || !grid || loading || activeDate !== focusDate) return;
-		const day = grid.querySelector<HTMLButtonElement>(`[data-calendar-date="${focusDate}"]`);
-		if (day && document.activeElement === document.body) day.focus({ preventScroll: true });
-		focusDate = '';
+	$effect.pre(() => {
+		if (!detailsRequest) return;
+		const { date, scope, fromMonth, bookings: source } = detailsRequest;
+		if (error || scope !== scheduleScope) {
+			detailsRequest = undefined;
+			return;
+		}
+		const requestedMonth = date.slice(0, 7);
+		const crossingMonth = fromMonth !== requestedMonth;
+		if (crossingMonth && month === fromMonth && bookings === source && !loading) return;
+		if (month !== requestedMonth || date !== activeDate) {
+			detailsRequest = undefined;
+		} else if (crossingMonth) {
+			if (!loading)
+				detailsRequest = bookingsForDay.length
+					? { date, scope, fromMonth: month, bookings }
+					: undefined;
+		} else if (loading || bookings !== source) {
+			detailsRequest = undefined;
+		}
 	});
+
+	$effect(() => {
+		if (!focusRequest) return;
+		if (focusRequest.scope !== scheduleScope) {
+			focusRequest = undefined;
+			return;
+		}
+		if (!grid || loading || activeDate !== focusRequest.date) return;
+		if (!detailsOpen && document.activeElement === document.body) focusDay(focusRequest.date);
+		focusRequest = undefined;
+	});
+
+	function focusDay(date: string) {
+		grid?.querySelector<HTMLButtonElement>(`[data-calendar-date="${date}"]`)?.focus({
+			preventScroll: true
+		});
+	}
 
 	function selectDate(date: string, anchor?: HTMLElement) {
 		todayDate = schoolCivilDate();
-		focusDate =
-			ondatechange &&
-			anchor === document.activeElement &&
-			date.slice(0, 7) !== monthStart.slice(0, 7)
-				? date
-				: '';
+		if (view === 'staff') {
+			detailsRequest =
+				anchor && bookingsByDate.get(date)?.length
+					? { date, scope: scheduleScope, fromMonth: month, bookings }
+					: undefined;
+		}
+		focusRequest =
+			ondatechange && anchor === document.activeElement && date.slice(0, 7) !== month
+				? { date, scope: scheduleScope }
+				: undefined;
 		if (ondatechange) ondatechange(date);
 		else selectedDate = date;
 	}
@@ -262,7 +310,7 @@
 										aria-label={savedScheduleDateLabel(cell.date)}
 										aria-current={cell.date === todayDate ? 'date' : undefined}
 										aria-pressed={selected}
-										aria-controls={selected ? `${descriptionId}-selected-day` : undefined}
+										aria-haspopup={dayBookings.length ? 'dialog' : undefined}
 										data-calendar-date={cell.date}
 										onclick={(event) => selectDate(cell.date, event.currentTarget)}
 									>
@@ -314,11 +362,6 @@
 										</ul>
 									{/if}
 								</div>
-								{#if selected}
-									<div class="staff-day-details bg-muted/30 p-2 sm:p-3">
-										{@render selectedDay()}
-									</div>
-								{/if}
 							{/each}
 						</div>
 					{/each}
@@ -343,106 +386,147 @@
 	{/if}
 </section>
 
-{#snippet selectedDay()}
-	<Card.Root
-		class="min-w-0 gap-3 p-4"
-		id={`${descriptionId}-selected-day`}
-		role="region"
-		aria-labelledby={`${descriptionId}-day`}
+{#if view === 'staff'}
+	<Dialog.Root
+		open={detailsOpen}
+		onOpenChange={(open) => {
+			if (!open) detailsRequest = undefined;
+		}}
 	>
+		<Dialog.Content
+			class="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0"
+			showCloseButton={false}
+			onOpenAutoFocus={() => {
+				detailsReturnFocus = { date: activeDate, scope: scheduleScope };
+			}}
+			onCloseAutoFocus={(event) => {
+				event.preventDefault();
+				if (detailsReturnFocus?.date === activeDate && detailsReturnFocus.scope === scheduleScope)
+					focusDay(detailsReturnFocus.date);
+			}}
+		>
+			{#if detailsOpen}
+				<Dialog.Header class="relative shrink-0 border-b px-4 py-3 pr-[64px] text-left">
+					<Dialog.Title>นัดนิเทศ {savedScheduleDateLabel(activeDate)}</Dialog.Title>
+					<Dialog.Description>เวลาไทย</Dialog.Description>
+					<Dialog.Close
+						class={cn(
+							buttonVariants({ variant: 'ghost', size: 'icon-lg' }),
+							'absolute top-1.5 right-2 size-[44px]'
+						)}
+						aria-label="ปิดรายละเอียดนัดนิเทศ"
+					>
+						<X aria-hidden="true" />
+					</Dialog.Close>
+				</Dialog.Header>
+				<!-- svelte-ignore a11y_no_noninteractive_tabindex (Native scroll regions need keyboard focus for arrow and page navigation.) -->
+				<div
+					class="min-h-0 overflow-y-auto overscroll-contain px-4 pb-4 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-hidden"
+					tabindex="0"
+					role="region"
+					aria-label="รายการนัดนิเทศ"
+				>
+					{@render bookingList()}
+				</div>
+			{/if}
+		</Dialog.Content>
+	</Dialog.Root>
+{/if}
+
+{#snippet selectedDay()}
+	<Card.Root class="min-w-0 gap-3 p-4" role="region" aria-labelledby={`${descriptionId}-day`}>
 		<div class="space-y-1">
 			<p class="text-xs font-medium text-muted-foreground">กำหนดการประจำวันที่เลือก</p>
 			<h3 id={`${descriptionId}-day`} class="font-semibold" aria-live="polite">
 				{savedScheduleDateLabel(activeDate)}
 			</h3>
-			{#if view === 'staff' && bookingsForDay.length > 0}
-				<p class="text-xs text-muted-foreground">เวลาไทย</p>
-			{/if}
 		</div>
 		{#if loading}
 			<Skeleton class="h-4 w-40 max-w-full" />
 			<Skeleton class="h-4 w-28 max-w-full" />
 		{:else if bookingsForDay.length}
-			<ul class="divide-y border-t">
-				{#each bookingsForDay as { booking, periods } (booking.id)}
-					{@const schedule = calendarScheduleSummary(periods)}
-					{@const cycleTitle = cycleTitles.get(booking.cycleId)}
-					<li class="space-y-2 py-3 last:pb-0">
-						<div class="flex flex-wrap items-start justify-between gap-1">
-							<div class="min-w-0">
-								<p class="flex items-baseline gap-1.5 font-semibold wrap-anywhere">
-									{#if view !== 'staff' && booking.status === 'requested'}
-										<span
-											class="size-2 shrink-0 rounded-sm border border-dashed border-primary"
-											aria-hidden="true"
-										></span>
-									{/if}
-									<span class="min-w-0">{booking.observedDisplayName ?? 'ครูผู้รับนิเทศ'}</span>
-								</p>
-								{#if (view === 'staff' || cycleIds.size > 1) && cycleTitle}
-									<p class="text-xs wrap-anywhere text-muted-foreground">{cycleTitle}</p>
-								{/if}
-							</div>
-							{#if view === 'staff'}
-								<Badge variant={booking.status === 'requested' ? 'outline' : 'secondary'}>
-									{booking.status === 'requested' ? 'รออนุมัติคำขอ' : 'ยืนยันแล้ว'}
-								</Badge>
-							{:else if booking.status === 'requested'}
-								<span class="sr-only">{supervisionStatusLabel(booking.status)}</span>
-							{:else if booking.status !== 'confirmed'}
-								<div class="flex flex-wrap gap-1">
-									<Badge variant="secondary">{supervisionStatusLabel(booking.status)}</Badge>
-									{#if submitted?.(booking)}
-										<Badge variant="outline" class="border-success/30 bg-success/10 text-success"
-											>ส่งผลแล้ว</Badge
-										>
-									{/if}
-								</div>
-							{/if}
-						</div>
-						<div class="text-sm">
-							<p class="font-medium">
-								{schedule.periodTitle}{#if schedule.timeLabel}
-									<span class="tabular-nums text-muted-foreground"
-										>{` · ${schedule.timeLabel}`}</span
-									>
-								{/if}
-							</p>
-							{#if !schedule.timeLabel}
-								<ul class="mt-1 space-y-1 text-sm tabular-nums">
-									{#each schedule.periods as period (period.id)}
-										<li>{period.label ?? 'ไม่ระบุคาบ'} · {period.timeLabel}</li>
-									{/each}
-								</ul>
-							{/if}
-							{@render bookingNotes?.(booking, periods)}
-						</div>
-						<dl class="text-sm">
-							<dt class="text-muted-foreground">ผู้ประเมิน</dt>
-							<dd class="wrap-anywhere">
-								{#if booking.evaluatorDisplayNames.length}
-									<ul>
-										{#each booking.evaluatorDisplayNames as name, index (index)}
-											<li>{name.trim() || 'ไม่ทราบชื่อผู้ประเมิน'}</li>
-										{/each}
-									</ul>
-								{:else}
-									ยังไม่มอบหมายผู้ประเมิน
-								{/if}
-							</dd>
-						</dl>
-						{#if bookingActions}
-							<div class="flex flex-wrap items-center gap-2">
-								{@render bookingActions(booking)}
-							</div>
-						{/if}
-					</li>
-				{/each}
-			</ul>
+			{@render bookingList()}
 		{:else}
 			<p class="text-sm text-muted-foreground">{selectedDayEmptyLabel}</p>
 		{/if}
 	</Card.Root>
+{/snippet}
+
+{#snippet bookingList()}
+	<ul class={cn('divide-y', view !== 'staff' && 'border-t')}>
+		{#each bookingsForDay as { booking, periods } (booking.id)}
+			{@const schedule = calendarScheduleSummary(periods)}
+			{@const cycleTitle = cycleTitles.get(booking.cycleId)}
+			<li class="space-y-2 py-3 last:pb-0">
+				<div class="flex flex-wrap items-start justify-between gap-1">
+					<div class="min-w-0">
+						<p class="flex items-baseline gap-1.5 font-semibold wrap-anywhere">
+							{#if view !== 'staff' && booking.status === 'requested'}
+								<span
+									class="size-2 shrink-0 rounded-sm border border-dashed border-primary"
+									aria-hidden="true"
+								></span>
+							{/if}
+							<span class="min-w-0">{booking.observedDisplayName ?? 'ครูผู้รับนิเทศ'}</span>
+						</p>
+						{#if (view === 'staff' || cycleIds.size > 1) && cycleTitle}
+							<p class="text-xs wrap-anywhere text-muted-foreground">{cycleTitle}</p>
+						{/if}
+					</div>
+					{#if view === 'staff'}
+						<Badge variant={booking.status === 'requested' ? 'outline' : 'secondary'}>
+							{booking.status === 'requested' ? 'รออนุมัติคำขอ' : 'ยืนยันแล้ว'}
+						</Badge>
+					{:else if booking.status === 'requested'}
+						<span class="sr-only">{supervisionStatusLabel(booking.status)}</span>
+					{:else if booking.status !== 'confirmed'}
+						<div class="flex flex-wrap gap-1">
+							<Badge variant="secondary">{supervisionStatusLabel(booking.status)}</Badge>
+							{#if submitted?.(booking)}
+								<Badge variant="outline" class="border-success/30 bg-success/10 text-success"
+									>ส่งผลแล้ว</Badge
+								>
+							{/if}
+						</div>
+					{/if}
+				</div>
+				<div class="text-sm">
+					<p class="font-medium">
+						{schedule.periodTitle}{#if schedule.timeLabel}
+							<span class="tabular-nums text-muted-foreground">{` · ${schedule.timeLabel}`}</span>
+						{/if}
+					</p>
+					{#if !schedule.timeLabel}
+						<ul class="mt-1 space-y-1 text-sm tabular-nums">
+							{#each schedule.periods as period (period.id)}
+								<li>{period.label ?? 'ไม่ระบุคาบ'} · {period.timeLabel}</li>
+							{/each}
+						</ul>
+					{/if}
+					{@render bookingNotes?.(booking, periods)}
+				</div>
+				<dl class="text-sm">
+					<dt class="text-muted-foreground">ผู้ประเมิน</dt>
+					<dd class="wrap-anywhere">
+						{#if booking.evaluatorDisplayNames.length}
+							<ul>
+								{#each booking.evaluatorDisplayNames as name, index (index)}
+									<li>{name.trim() || 'ไม่ทราบชื่อผู้ประเมิน'}</li>
+								{/each}
+							</ul>
+						{:else}
+							ยังไม่มอบหมายผู้ประเมิน
+						{/if}
+					</dd>
+				</dl>
+				{#if bookingActions}
+					<div class="flex flex-wrap items-center gap-2">
+						{@render bookingActions(booking)}
+					</div>
+				{/if}
+			</li>
+		{/each}
+	</ul>
 {/snippet}
 
 <style>
@@ -488,12 +572,6 @@
 
 		.staff-day ~ .staff-day {
 			border-inline-start: 1px solid var(--color-border);
-		}
-
-		.staff-day-details {
-			grid-column: 1 / -1;
-			grid-row: 2;
-			border-top: 1px solid var(--color-border);
 		}
 
 		.staff-day-number,

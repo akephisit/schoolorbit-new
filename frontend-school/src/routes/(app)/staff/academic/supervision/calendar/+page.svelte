@@ -23,6 +23,13 @@
 			? appIdentityKey()
 			: '';
 	});
+	const scheduleScope = $derived(
+		JSON.stringify([
+			identity,
+			page.url.searchParams.get('academicYearId'),
+			page.url.searchParams.get('academicTermId')
+		])
+	);
 	const result = $derived(
 		completed && completed.source === data.schedule && completed.read.identity === identity
 			? completed.read.result
@@ -80,6 +87,7 @@
 			{cycles}
 			monthDate={data.monthDate}
 			{selectedDate}
+			{scheduleScope}
 			ondatechange={selectDate}
 			loading={!result}
 			error={result?.ok === false}
