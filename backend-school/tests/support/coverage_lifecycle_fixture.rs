@@ -89,6 +89,14 @@ impl ExternalLifecyclePort for EmptyExternal {
     ) -> Result<TermPreparationModuleOutcome, AppError> {
         unreachable!()
     }
+    async fn inspect_supervision_preparation_rubrics(
+        &self,
+        _: &mut Transaction<'_, Postgres>,
+        _: Uuid,
+        _: Uuid,
+    ) -> Result<Vec<school_academic_core::ports::SupervisionPreparationRubric>, AppError> {
+        unreachable!()
+    }
 }
 
 pub struct Fixture {

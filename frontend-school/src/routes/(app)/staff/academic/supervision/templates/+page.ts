@@ -6,7 +6,7 @@ import { PERMISSIONS } from '#lib/permissions/registry.js';
 import type { PageLoad } from './$types';
 
 export const _meta = {
-	academicContext: 'term_optional' as const,
+	academicContext: 'term_required' as const,
 	access: {
 		user_type: 'staff',
 		permission: PERMISSIONS.SUPERVISION_MANAGE_SCHOOL
@@ -20,12 +20,17 @@ export const load: PageLoad = ({ fetch, url, depends }) => {
 	const academicTermId = url.searchParams.get('academicTermId');
 
 	const access = waitForSupervisionAccess([PERMISSIONS.SUPERVISION_MANAGE_SCHOOL]);
-	const templates = captureRouteLoad(
-		access.then((allowed) =>
-			allowed ? listSupervisionTemplateSummaries({ requestFetch: fetch }) : []
-		),
-		'โหลดแบบประเมินไม่สำเร็จ'
-	);
+	const templates =
+		academicYearId && academicTermId
+			? captureRouteLoad(
+					access.then((allowed) =>
+						allowed
+							? listSupervisionTemplateSummaries({ requestFetch: fetch }, { academicTermId })
+							: []
+					),
+					'โหลดแบบประเมินไม่สำเร็จ'
+				)
+			: null;
 	return {
 		identity: routeIdentity,
 		title: 'แบบประเมินนิเทศ',

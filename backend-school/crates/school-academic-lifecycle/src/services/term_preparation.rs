@@ -1,4 +1,4 @@
-use crate::ports::{PreparationAdmission, PreparationCommandContext};
+use crate::ports::{ExternalLifecyclePort, PreparationAdmission, PreparationCommandContext};
 use school_authorization::ActorContext;
 use school_database::DbSession;
 use school_errors::AppError;
@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use chrono::NaiveDate;
 use serde::Serialize;
-use sqlx::{FromRow, PgPool, Postgres, Transaction};
+use sqlx::{Connection, FromRow, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use super::super::models::{
@@ -184,6 +184,7 @@ pub fn normalize_input(
 }
 
 pub async fn preview(
+    external: &dyn ExternalLifecyclePort,
     pool: &PgPool,
     actor: &ActorContext,
     input: PreviewTermPreparationInput,
@@ -208,7 +209,7 @@ pub async fn preview(
         .execute()
         .await?;
     lifecycle_guard::lock_transition_shared(&mut tx).await?;
-    let state = build_workspace(&mut tx, &normalized).await?;
+    let state = build_workspace(external, &mut tx, &normalized).await?;
     tx.commit().await?;
     Ok(state.workspace)
 }
@@ -434,6 +435,7 @@ async fn module_source_fingerprint(
 }
 
 async fn build_workspace(
+    external: &dyn ExternalLifecyclePort,
     tx: &mut Transaction<'_, Postgres>,
     normalized: &NormalizedPreparationInput,
 ) -> Result<PreviewState, AppError> {
@@ -444,6 +446,7 @@ async fn build_workspace(
     let mut delivery_preview = None;
 
     for module in &normalized.modules {
+        let mut target_rubric_blocked = false;
         let (source_count, target_existing_count, proposed_count, summary) = match module {
             TermPreparationModule::Delivery => {
                 let source = count(
@@ -553,6 +556,44 @@ async fn build_workspace(
                 )
             }
             TermPreparationModule::Supervision => {
+                let rubrics = external
+                    .inspect_supervision_preparation_rubrics(
+                        tx,
+                        context.source_term_id,
+                        context.target_term_id,
+                    )
+                    .await?;
+                let existing_rubrics = rubrics
+                    .iter()
+                    .filter(|rubric| rubric.target_id.is_some())
+                    .count();
+                let graded_rubrics = rubrics
+                    .iter()
+                    .filter(|rubric| rubric.target_has_grading_evidence)
+                    .count();
+                if existing_rubrics > 0 {
+                    findings.push(LifecycleFinding {
+                        code: "supervision.target_rubric_retained".into(),
+                        severity: LifecycleSeverity::Warning,
+                        count: existing_rubrics,
+                        message: "รอบนิเทศใหม่จะใช้แบบประเมินที่ตั้งไว้แล้วในภาคเรียนเป้าหมาย".into(),
+                        resolution_url: None,
+                    });
+                }
+                if graded_rubrics > 0 {
+                    target_rubric_blocked = true;
+                    findings.push(LifecycleFinding {
+                        code: "supervision.target_rubric_has_grading_evidence".into(),
+                        severity: LifecycleSeverity::Blocking,
+                        count: graded_rubrics,
+                        message: "คัดลอกแบบประเมินไม่ได้ เพราะภาคเรียนเป้าหมายมีผลประเมินที่ต้องเก็บไว้".into(),
+                        resolution_url: None,
+                    });
+                }
+                let cycle_fingerprint =
+                    module_source_fingerprint(tx, context.source_term_id, *module).await?;
+                source_fingerprints
+                    .push((*module, super::checksum(&(cycle_fingerprint, rubrics))?));
                 let source = count(
                     tx,
                     "SELECT count(*) FROM supervision_cycles WHERE academic_term_id=$1",
@@ -581,14 +622,19 @@ async fn build_workspace(
             source_count,
             target_existing_count,
             proposed_count,
-            status: if target_existing_count > 0 && *module != TermPreparationModule::Delivery {
+            status: if target_rubric_blocked
+                || (target_existing_count > 0 && *module != TermPreparationModule::Delivery)
+            {
                 LifecycleSeverity::Blocking
             } else {
                 LifecycleSeverity::Ready
             },
             summary,
         });
-        if *module != TermPreparationModule::Delivery {
+        if !matches!(
+            module,
+            TermPreparationModule::Delivery | TermPreparationModule::Supervision
+        ) {
             source_fingerprints.push((
                 *module,
                 module_source_fingerprint(tx, context.source_term_id, *module).await?,
@@ -1311,15 +1357,25 @@ pub async fn apply(
             .authorization
             .validate_admission(&command.actor)
             .await?;
-        let (tx, result, changed) = apply_accepted(
+        let mut connection = lifecycle_guard::checkout_transition_session(
+            &command.pool_lease,
+            "academic_lifecycle.services.term_preparation.apply",
+        )
+        .await?;
+        let mut tx = connection
+            .begin_with("BEGIN ISOLATION LEVEL SERIALIZABLE")
+            .await?;
+        let (result, changed) = apply_accepted(
             external.as_ref(),
-            &command,
+            &mut tx,
+            &command.actor,
             admission.as_ref(),
             input,
             normalized,
         )
         .await?;
         admission.commit(tx, changed).await?;
+        lifecycle_guard::release_transition_session(connection).await;
         if changed {
             command.authorization.committed(&result);
         }
@@ -1333,44 +1389,22 @@ pub async fn apply(
 
 async fn apply_accepted(
     external: &dyn crate::ports::ExternalLifecyclePort,
-    command: &PreparationCommandContext,
+    tx: &mut Transaction<'_, Postgres>,
+    actor: &ActorContext,
     admission: &dyn PreparationAdmission,
     input: ApplyTermPreparationInput,
     normalized: NormalizedPreparationInput,
-) -> Result<
-    (
-        school_tenancy::ObservedTransaction,
-        TermPreparationOutcome,
-        bool,
-    ),
-    AppError,
-> {
-    let actor = &command.actor;
+) -> Result<(TermPreparationOutcome, bool), AppError> {
     let request_checksum = super::checksum(&(
         actor.user_id,
         input.request_id,
         preparation_request_identity(&normalized),
         &input.source_checksum,
     ))?;
-    let mut tx = school_tenancy::TenantPool::begin_observed(
-        &command.pool_lease,
-        "academic_lifecycle.services.term_preparation.apply",
-    )
-    .await?;
-    DbSession::new(&mut *tx)
-        .query(
-            "academic_lifecycle.services.term_preparation.apply",
-            "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE",
-        )
-        .execute()
-        .await?;
-    lifecycle_guard::lock_transition(&mut tx).await?;
-    if let Some(replay) =
-        replay(&mut tx, input.request_id, actor.user_id, &request_checksum).await?
-    {
-        return Ok((tx, replay, false));
+    if let Some(replay) = replay(tx, input.request_id, actor.user_id, &request_checksum).await? {
+        return Ok((replay, false));
     }
-    let state = build_workspace(&mut tx, &normalized).await?;
+    let state = build_workspace(external, tx, &normalized).await?;
     if state.workspace.source_checksum != input.source_checksum {
         return Err(AppError::Conflict(
             "ข้อมูลต้นทางหรือการจับคู่เปลี่ยนแล้ว กรุณาตรวจตัวอย่างใหม่".into(),
@@ -1390,8 +1424,7 @@ async fn apply_accepted(
                     .delivery_preview
                     .as_ref()
                     .ok_or_else(|| AppError::Conflict("ไม่พบตัวอย่าง Delivery ที่พร้อมใช้".into()))?;
-                let result =
-                    offerings::apply_term_preparation(&mut tx, actor.user_id, preview).await?;
+                let result = offerings::apply_term_preparation(tx, actor.user_id, preview).await?;
                 let mut ids = result.offering_ids;
                 ids.extend(result.group_ids);
                 TermPreparationModuleOutcome {
@@ -1402,7 +1435,7 @@ async fn apply_accepted(
             }
             TermPreparationModule::Assessments => {
                 school_academic_assessment::assessment::services::apply_term_preparation(
-                    &mut tx,
+                    tx,
                     actor.user_id,
                     &state.workspace.context,
                     &resolved.entities,
@@ -1411,13 +1444,13 @@ async fn apply_accepted(
             }
             TermPreparationModule::Timetable => {
                 admission
-                    .apply_timetable(&mut tx, &state.workspace.context, &resolved.entities)
+                    .apply_timetable(tx, &state.workspace.context, &resolved.entities)
                     .await?
             }
             TermPreparationModule::Exams => {
                 apply_exams(
                     external,
-                    &mut tx,
+                    tx,
                     actor.user_id,
                     &state.workspace.context,
                     &resolved,
@@ -1427,7 +1460,7 @@ async fn apply_accepted(
             TermPreparationModule::Supervision => {
                 apply_supervision(
                     external,
-                    &mut tx,
+                    tx,
                     actor.user_id,
                     &state.workspace.context,
                     &resolved,
@@ -1438,7 +1471,7 @@ async fn apply_accepted(
         outcomes.push(outcome);
     }
     let run_id = Uuid::now_v7();
-    let created_at: chrono::DateTime<chrono::Utc> = DbSession::new(&mut *tx)
+    let created_at: chrono::DateTime<chrono::Utc> = DbSession::new(&mut **tx)
         .scalar(
             "academic_lifecycle.services.term_preparation.apply",
             r#"INSERT INTO academic_term_preparation_runs(
@@ -1476,7 +1509,7 @@ async fn apply_accepted(
         created_at,
     };
     years_terms::append_audit(
-        &mut tx,
+        tx,
         "academic_term.prepared",
         "academic_term",
         state.workspace.context.target_term_id,
@@ -1486,7 +1519,7 @@ async fn apply_accepted(
         &result,
     )
     .await?;
-    Ok((tx, result, true))
+    Ok((result, true))
 }
 
 async fn replay(

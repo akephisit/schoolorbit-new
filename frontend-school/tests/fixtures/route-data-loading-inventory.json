@@ -637,10 +637,10 @@
 			"wave": "admission-supervision",
 			"dataOwner": "route",
 			"preload": "none",
-			"context": "term_optional",
+			"context": "term_required",
 			"status": "complete",
 			"backendOwner": "school-supervision",
-			"notes": "Route owns minimal template summaries/counts; selected rubric preview/editor loads only on open with focused retry and close/context supersession. Typed save patches summary counts without reloading cycles or templates. Unbounded list data preload is disabled."
+			"notes": "Route owns template summaries/counts for the selected term; rubric preview/editor loads only on open with focused retry and close/context supersession. Typed save replaces the summary using the returned rubric ID without reloading cycles or templates. Unbounded list data preload is disabled."
 		},
 		{
 			"route": "staff/academic/term-lifecycle",

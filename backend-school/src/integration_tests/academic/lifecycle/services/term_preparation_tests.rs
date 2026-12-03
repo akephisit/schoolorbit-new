@@ -1173,7 +1173,20 @@ async fn preparation_teacher_options_use_canonical_current_names_and_only_active
 }
 
 #[tokio::test]
-async fn supervision_preparation_copies_fresh_draft_configuration_without_any_date_mapping() {
+async fn supervision_preparation_copies_draft_rubric_and_rebinds_a_booking_committed_while_waiting()
+{
+    use school_academic_core::services::lifecycle_guard::{
+        lock_transition_shared, TRANSITION_KEY, TRANSITION_NAMESPACE,
+    };
+    use school_supervision::{
+        models::{
+            CreateSupervisionTemplateItemRequest, CreateSupervisionTemplateRequest,
+            CreateSupervisionTemplateSectionRequest, SupervisionTemplateItemType,
+            UpdateSupervisionTemplateRequest,
+        },
+        services as supervision,
+    };
+
     let (pool, actor, source_term_id, target_term_id) =
         delivery_preparation_fixture("term_preparation_manual_supervision").await;
     let source_cycle: Uuid = sqlx::query_scalar(
@@ -1183,6 +1196,63 @@ async fn supervision_preparation_copies_fresh_draft_configuration_without_any_da
     .fetch_one(&pool)
     .await
     .unwrap();
+    let rubric_sections = |label: &str| {
+        vec![CreateSupervisionTemplateSectionRequest {
+            title: "Teaching".into(),
+            description: None,
+            sort_order: 1,
+            items: vec![CreateSupervisionTemplateItemRequest {
+                label: label.into(),
+                description: None,
+                item_type: SupervisionTemplateItemType::Rating,
+                required: true,
+                sort_order: 1,
+            }],
+        }]
+    };
+    let catalog = supervision::create_template(
+        &pool,
+        CreateSupervisionTemplateRequest {
+            title: "Catalog rubric".into(),
+            description: None,
+            status: None,
+            rating_min: 1,
+            rating_max: 5,
+            sections: rubric_sections("Catalog topic"),
+            steps: vec![],
+        },
+        actor.user_id,
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE academic_terms SET status='planning' WHERE id=$1")
+        .bind(source_term_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE supervision_cycles SET template_id=$2 WHERE id=$1")
+        .bind(source_cycle)
+        .bind(catalog.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let source_rubric = supervision::update_template_for_term(
+        &pool,
+        catalog.id,
+        Some(source_term_id),
+        UpdateSupervisionTemplateRequest {
+            rating_max: Some(9),
+            sections: Some(rubric_sections("Source term topic")),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE academic_terms SET status='closed' WHERE id=$1")
+        .bind(source_term_id)
+        .execute(&pool)
+        .await
+        .unwrap();
     let mapped_staff: Uuid = sqlx::query_scalar(
         "SELECT id FROM users WHERE user_type='staff' AND status='active' ORDER BY id LIMIT 1",
     )
@@ -1211,20 +1281,102 @@ async fn supervision_preparation_copies_fresh_draft_configuration_without_any_da
     let workspace = preview(&pool, &actor, input.clone()).await.unwrap();
     assert!(workspace.can_apply, "{:?}", workspace.findings);
     assert!(workspace.date_requirements.is_empty());
-    let outcome = apply(
-        &pool,
-        &actor,
-        ApplyTermPreparationInput {
+
+    let schema: String = sqlx::query_scalar("SELECT current_schema()::text")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let application_name = format!("supervision-preparation-{}", Uuid::new_v4().simple());
+    let apply_options = pool
+        .connect_options()
+        .as_ref()
+        .clone()
+        .application_name(&application_name)
+        .options([("search_path", format!("{schema},public"))]);
+    let apply_pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(apply_options)
+        .await
+        .unwrap();
+    let apply_schema: String = sqlx::query_scalar("SELECT current_schema()::text")
+        .fetch_one(&apply_pool)
+        .await
+        .unwrap();
+    assert_eq!(apply_schema, schema);
+
+    let mut booking = pool.begin().await.unwrap();
+    lock_transition_shared(&mut booking).await.unwrap();
+    let preparation = tokio::spawn({
+        let actor = actor.clone();
+        let request = ApplyTermPreparationInput {
             request_id: Uuid::new_v4(),
             source_checksum: workspace.source_checksum,
             source_term_id,
             target_term_id,
             modules: input.modules,
             mappings: input.mappings,
-        },
+        };
+        async move { apply(&apply_pool, &actor, request).await }
+    });
+    // Insert only after preparation waits on the booking transaction. A
+    // serializable snapshot taken before the lock grant would miss this row.
+    tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        loop {
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS (
+                    SELECT 1 FROM pg_locks locks JOIN pg_stat_activity activity ON activity.pid=locks.pid
+                    WHERE locks.locktype='advisory' AND locks.mode='ExclusiveLock' AND NOT locks.granted
+                      AND locks.database=(SELECT oid FROM pg_database WHERE datname=current_database())
+                      AND locks.objsubid=2 AND locks.classid=$1::int::oid AND locks.objid=$2::int::oid
+                      AND activity.application_name=$3
+                )",
+            )
+            .bind(TRANSITION_NAMESPACE)
+            .bind(TRANSITION_KEY)
+            .bind(&application_name)
+            .fetch_one(&mut *booking)
+            .await
+            .unwrap();
+            if waiting {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("term preparation should wait on the shared transition lock");
+    let (booking_id, period_id): (Uuid, Uuid) = sqlx::query_as(
+        r#"
+        WITH year_cycle AS (
+            INSERT INTO supervision_cycles(academic_year_id,title,template_id,status)
+            SELECT academic_year_id,'Year cycle',$2,'open' FROM academic_terms WHERE id=$1
+            RETURNING id,academic_year_id
+        ), observation AS (
+            INSERT INTO supervision_observations
+                (cycle_id,academic_year_id,academic_term_id,observed_user_id,template_id)
+            SELECT id,academic_year_id,$1,$3,$2 FROM year_cycle
+            RETURNING id,academic_year_id
+        ), period AS (
+            INSERT INTO supervision_observation_periods
+                (observation_id,position,academic_year_id,academic_term_id,observed_at,manual_period_label,lesson_snapshot)
+            SELECT id,1,academic_year_id,$1,'2026-12-14T03:00:00Z','Saved booking period','{}'
+            FROM observation RETURNING observation_id,id
+        )
+        SELECT observation_id,id FROM period
+        "#,
     )
+    .bind(target_term_id)
+    .bind(catalog.id)
+    .bind(mapped_staff)
+    .fetch_one(&mut *booking)
     .await
     .unwrap();
+    booking.commit().await.unwrap();
+    let outcome = tokio::time::timeout(std::time::Duration::from_secs(15), preparation)
+        .await
+        .expect("term preparation should continue after the booking commits")
+        .unwrap()
+        .unwrap();
     assert_eq!(outcome.modules[0].created_count, 1);
     let target_cycle = outcome.modules[0].target_ids[0];
     assert_ne!(target_cycle, source_cycle);
@@ -1236,8 +1388,54 @@ async fn supervision_preparation_copies_fresh_draft_configuration_without_any_da
     .await
     .unwrap();
     assert_eq!(copied.0, "draft");
+    assert_eq!(copied.1, catalog.id);
     assert_eq!(copied.2, Some(actor.user_id));
     assert_eq!(copied.3, target_term_id);
+    let target_rubric_id = supervision::get_cycle(&pool, target_cycle)
+        .await
+        .unwrap()
+        .template_id;
+    assert_ne!(target_rubric_id, source_rubric.id);
+    assert_ne!(target_rubric_id, catalog.id);
+    let rebound = supervision::get_observation(&pool, booking_id)
+        .await
+        .unwrap();
+    assert_eq!(rebound.template_id, target_rubric_id);
+    assert_eq!(rebound.periods[0].id, period_id);
+    let target_rubric = supervision::get_template(&pool, target_rubric_id)
+        .await
+        .unwrap();
+    assert_eq!(target_rubric.rating_max, 9);
+    assert_eq!(
+        target_rubric.sections[0].items[0].label,
+        "Source term topic"
+    );
+    assert_ne!(
+        target_rubric.sections[0].items[0].id,
+        source_rubric.sections[0].items[0].id
+    );
+    let updated_target_rubric = supervision::update_template_for_term(
+        &pool,
+        target_rubric.id,
+        Some(target_term_id),
+        UpdateSupervisionTemplateRequest {
+            sections: Some(rubric_sections("Target term topic")),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        updated_target_rubric.sections[0].items[0].label,
+        "Target term topic"
+    );
+    let preserved_source = supervision::get_template(&pool, source_rubric.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        preserved_source.sections[0].items[0].label,
+        "Source term topic"
+    );
     let copied_dates: (Option<chrono::NaiveDate>, Option<chrono::NaiveDate>) = sqlx::query_as(
         "SELECT observation_start_date,observation_end_date FROM supervision_cycles WHERE id=$1",
     )
@@ -1263,4 +1461,111 @@ async fn supervision_preparation_copies_fresh_draft_configuration_without_any_da
     let source_after: serde_json::Value = sqlx::query_scalar("SELECT jsonb_agg(to_jsonb(cycle) ORDER BY id) FROM supervision_cycles cycle WHERE academic_term_id=$1")
         .bind(source_term_id).fetch_one(&pool).await.unwrap();
     assert_eq!(source_after, source_before);
+}
+
+#[tokio::test]
+async fn supervision_preparation_previews_grade_protection_and_preserves_target_rubric() {
+    use school_supervision::{models::UpdateSupervisionTemplateRequest, services as supervision};
+
+    let (pool, actor, source_term_id, target_term_id) =
+        delivery_preparation_fixture("term_preparation_supervision_target_rubric").await;
+    let root_template_id: Uuid = sqlx::query_scalar(
+        "SELECT template_id FROM supervision_cycles WHERE academic_term_id=$1 ORDER BY id LIMIT 1",
+    )
+    .bind(source_term_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let graded_target: Uuid = sqlx::query_scalar(
+        r#"
+        WITH year_cycle AS (
+            INSERT INTO supervision_cycles(academic_year_id,title,template_id,status)
+            SELECT academic_year_id,'Year cycle',$2,'open' FROM academic_terms WHERE id=$1
+            RETURNING id,academic_year_id
+        )
+        INSERT INTO supervision_observations
+            (cycle_id,academic_year_id,academic_term_id,observed_user_id,template_id,status)
+        SELECT id,academic_year_id,$1,$3,$2,'published' FROM year_cycle
+        RETURNING id
+        "#,
+    )
+    .bind(target_term_id)
+    .bind(root_template_id)
+    .bind(actor.user_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let input = PreviewTermPreparationInput {
+        source_term_id,
+        target_term_id,
+        modules: vec![TermPreparationModule::Supervision],
+        mappings: preparation_mappings(),
+    };
+    let blocked = preview(&pool, &actor, input.clone()).await.unwrap();
+    assert!(!blocked.can_apply);
+    assert!(blocked.findings.iter().any(|finding| {
+        finding.code == "supervision.target_rubric_has_grading_evidence" && finding.count == 1
+    }));
+    sqlx::query("DELETE FROM supervision_observations WHERE id=$1")
+        .bind(graded_target)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let empty_target = preview(&pool, &actor, input.clone()).await.unwrap();
+    assert!(empty_target.can_apply);
+
+    let saved = supervision::update_template_for_term(
+        &pool,
+        root_template_id,
+        Some(target_term_id),
+        UpdateSupervisionTemplateRequest {
+            title: Some("Target rubric".into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let existing_target = preview(&pool, &actor, input.clone()).await.unwrap();
+    assert!(existing_target.can_apply);
+    assert_ne!(
+        existing_target.source_checksum,
+        empty_target.source_checksum
+    );
+    assert!(existing_target.findings.iter().any(|finding| {
+        finding.code == "supervision.target_rubric_retained" && finding.count == 1
+    }));
+    supervision::update_template_for_term(
+        &pool,
+        saved.id,
+        Some(target_term_id),
+        UpdateSupervisionTemplateRequest {
+            title: Some("Revised target rubric".into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let apply_input = |source_checksum| ApplyTermPreparationInput {
+        request_id: Uuid::new_v4(),
+        source_checksum,
+        source_term_id,
+        target_term_id,
+        modules: input.modules.clone(),
+        mappings: input.mappings.clone(),
+    };
+    assert!(matches!(
+        apply(&pool, &actor, apply_input(existing_target.source_checksum)).await,
+        Err(school_errors::AppError::Conflict(_))
+    ));
+    let current = preview(&pool, &actor, input.clone()).await.unwrap();
+    let applied = apply(&pool, &actor, apply_input(current.source_checksum))
+        .await
+        .unwrap();
+    assert_eq!(applied.modules[0].created_count, 1);
+    let cycle = supervision::get_cycle(&pool, applied.modules[0].target_ids[0])
+        .await
+        .unwrap();
+    assert_eq!(cycle.template_id, saved.id);
+    let target = supervision::get_template(&pool, saved.id).await.unwrap();
+    assert_eq!(target.title, "Revised target rubric");
 }

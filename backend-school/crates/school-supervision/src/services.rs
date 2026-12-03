@@ -11,6 +11,7 @@ mod periods;
 mod response_visibility;
 mod reviews_and_reports;
 mod shared;
+mod template_scope;
 mod templates;
 mod term_preparation;
 
@@ -39,9 +40,9 @@ pub use shared::{
     SupervisionObservationListAccess,
 };
 pub use templates::{
-    create_template, get_template, get_template_summary, list_template_summaries, list_templates,
-    update_template,
+    create_template, get_template, get_template_summary, list_template_summaries,
+    list_template_summaries_with_query, list_templates, update_template, update_template_for_term,
 };
-pub use term_preparation::apply as apply_term_preparation;
+pub use term_preparation::{apply as apply_term_preparation, inspect_rubrics};
 
 pub mod current_source;

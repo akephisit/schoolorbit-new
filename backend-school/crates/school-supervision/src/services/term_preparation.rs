@@ -1,15 +1,61 @@
 use school_database::DbSession;
 use school_errors::AppError;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::NaiveDate;
 use sqlx::{FromRow, Postgres, Transaction};
 use uuid::Uuid;
 
 use school_academic_core::ports::{
-    TermPreparationContext, TermPreparationMappingKind, TermPreparationModule,
-    TermPreparationModuleOutcome,
+    SupervisionPreparationRubric, TermPreparationContext, TermPreparationMappingKind,
+    TermPreparationModule, TermPreparationModuleOutcome,
 };
+
+use super::template_scope::{copy_template_for_term, roots_with_rubric_evidence};
+
+pub async fn inspect_rubrics(
+    tx: &mut Transaction<'_, Postgres>,
+    source_term_id: Uuid,
+    target_term_id: Uuid,
+) -> Result<Vec<SupervisionPreparationRubric>, AppError> {
+    let mut rubrics: Vec<SupervisionPreparationRubric> = DbSession::new(&mut **tx)
+        .query_as(
+            "supervision.services.term_preparation.inspect_rubrics",
+            r#"
+            SELECT DISTINCT catalog.id AS root_id, COALESCE(source.id, catalog.id) AS source_id,
+                   COALESCE(source.updated_at, catalog.updated_at) AS source_updated_at,
+                   target.id AS target_id, target.updated_at AS target_updated_at,
+                   false AS target_has_grading_evidence
+            FROM supervision_cycles cycle
+            JOIN supervision_templates catalog ON catalog.id = cycle.template_id
+            LEFT JOIN supervision_templates source ON source.source_template_id = catalog.id
+                 AND source.academic_term_id = $1
+            LEFT JOIN supervision_templates target ON target.source_template_id = catalog.id
+                 AND target.academic_term_id = $2
+            WHERE cycle.academic_term_id = $1
+            ORDER BY root_id
+            "#,
+        )
+        .bind(source_term_id)
+        .bind(target_term_id)
+        .fetch_all()
+        .await?;
+    let roots_to_copy: Vec<_> = rubrics
+        .iter()
+        .filter(|rubric| rubric.target_id.is_none())
+        .map(|rubric| rubric.root_id)
+        .collect();
+    if !roots_to_copy.is_empty() {
+        let graded: HashSet<_> = roots_with_rubric_evidence(tx, &roots_to_copy, target_term_id)
+            .await?
+            .into_iter()
+            .collect();
+        for rubric in &mut rubrics {
+            rubric.target_has_grading_evidence = graded.contains(&rubric.root_id);
+        }
+    }
+    Ok(rubrics)
+}
 
 #[derive(FromRow)]
 struct SourceCycle {
@@ -35,6 +81,23 @@ pub async fn apply(
     mappings: &HashMap<(TermPreparationMappingKind, Uuid), Uuid>,
     _dates: &HashMap<NaiveDate, NaiveDate>,
 ) -> Result<TermPreparationModuleOutcome, AppError> {
+    let rubrics = inspect_rubrics(tx, context.source_term_id, context.target_term_id).await?;
+    if rubrics
+        .iter()
+        .any(|rubric| rubric.target_has_grading_evidence)
+    {
+        return Err(AppError::Conflict(
+            "คัดลอกแบบประเมินไม่ได้ เพราะภาคเรียนเป้าหมายมีผลประเมินที่ต้องเก็บไว้".into(),
+        ));
+    }
+    for rubric in rubrics
+        .into_iter()
+        .filter(|rubric| rubric.target_id.is_none())
+    {
+        copy_template_for_term(tx, rubric.source_id, rubric.root_id, context.target_term_id)
+            .await?;
+    }
+
     let cycles: Vec<SourceCycle> = DbSession::new(&mut **tx)
         .query_as(
             "supervision.services.term_preparation.apply",

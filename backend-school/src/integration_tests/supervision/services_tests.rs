@@ -719,9 +719,9 @@ async fn supervision_action_notifications_are_atomic_and_follow_confirmed_partic
     }
 
     let pool = migrated_pool_through("supervision_action_notifications", 1, 166).await;
-    let f = insert_fixture(&pool).await;
+    let direct_recipient = test_user(&pool, "direct-recipient").await;
     let direct = NewNotification::new(
-        f.actor_id,
+        direct_recipient,
         NotificationSource::Direct,
         "existing-direct-notice".into(),
         NotificationContent {
@@ -752,6 +752,7 @@ async fn supervision_action_notifications_are_atomic_and_follow_confirmed_partic
         assert_eq!(direct_snapshot(direct.id).await.unwrap(), original_direct);
     }
 
+    let f = insert_fixture(&pool).await;
     let observation = request_observation(&pool, &f).await;
     let id = observation.id;
     let third = test_user(&pool, "third-evaluator").await;
@@ -3873,6 +3874,370 @@ async fn supervision_concurrent_required_submissions_publish_once_and_preserve_r
     );
 }
 
+async fn insert_rubric_term(pool: &PgPool, existing_term: Uuid, status: &str) -> Uuid {
+    let term = Uuid::new_v4();
+    sqlx::query(
+        r#"
+        INSERT INTO academic_terms
+        SELECT (jsonb_populate_record(NULL::academic_terms, to_jsonb(t) || jsonb_build_object(
+            'id',$2::uuid,'code','RUBRIC_TEST','name','Rubric fixture','status',$3::text,
+            'sequence_no',(SELECT max(sequence_no)+1 FROM academic_terms WHERE academic_year_id=t.academic_year_id)
+        ))).*
+        FROM academic_terms t WHERE id=$1
+        "#,
+    )
+    .bind(existing_term)
+    .bind(term)
+    .bind(status)
+    .execute(pool)
+    .await
+    .unwrap();
+    term
+}
+
+#[tokio::test]
+async fn supervision_catalog_edits_require_an_unassigned_template() {
+    let pool = migrated_pool("supervision_catalog_rubric_edits").await;
+    let f = insert_fixture(&pool).await;
+    let closed = insert_rubric_term(&pool, f.academic_term_id, "closed").await;
+    sqlx::query("UPDATE supervision_cycles SET academic_term_id=$2 WHERE id=$1")
+        .bind(f.cycle.id)
+        .bind(closed)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let update = UpdateSupervisionTemplateRequest {
+        title: Some("Refined catalog rubric".into()),
+        rating_max: Some(9),
+        ..Default::default()
+    };
+    assert!(matches!(
+        services::update_template(&pool, f.template.id, update.clone()).await,
+        Err(AppError::Conflict(_))
+    ));
+    let original = services::get_template(&pool, f.template.id).await.unwrap();
+    assert_eq!(original.rating_max, f.template.rating_max);
+    assert_eq!(original.title, f.template.title);
+
+    let unassigned = services::create_template(&pool, template_input(), f.actor_id)
+        .await
+        .unwrap();
+    let revised = services::update_template(&pool, unassigned.id, update)
+        .await
+        .unwrap();
+    assert_eq!(revised.id, unassigned.id);
+    assert_eq!(revised.title, "Refined catalog rubric");
+    assert_eq!(revised.rating_max, 9);
+}
+
+#[tokio::test]
+async fn supervision_term_rubric_edits_rebind_bookings_without_changing_closed_term_results() {
+    let pool = migrated_pool("supervision_term_rubric_edits").await;
+    let f = insert_fixture(&pool).await;
+    let current_term = f.academic_term_id;
+    let old_term = insert_rubric_term(&pool, current_term, "closed").await;
+    let old_observation: Uuid = sqlx::query_scalar(
+        "INSERT INTO supervision_observations
+            (cycle_id,academic_year_id,academic_term_id,observed_user_id,template_id,status)
+         VALUES($1,$2,$3,$4,$5,'completed') RETURNING id",
+    )
+    .bind(f.cycle.id)
+    .bind(f.cycle.academic_year_id)
+    .bind(old_term)
+    .bind(f.teacher_id)
+    .bind(f.template.id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO supervision_observation_periods
+            (observation_id,position,academic_year_id,academic_term_id,observed_at,manual_period_label,lesson_snapshot)
+         VALUES($1,1,$2,$3,$4,'Historical period','{}')",
+    )
+    .bind(old_observation)
+    .bind(f.cycle.academic_year_id)
+    .bind(old_term)
+    .bind(f.observed_at - Duration::days(7))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let old_item = f.template.sections[0].items[0].id;
+    sqlx::query(
+        r#"
+        WITH evaluator AS (
+            INSERT INTO supervision_evaluators(observation_id,evaluator_user_id,status,submitted_at)
+            VALUES ($1,$2,'submitted',now()) RETURNING id
+        )
+        INSERT INTO supervision_evaluator_responses(observation_id,evaluator_id,template_item_id,rating_score)
+        SELECT $1,id,$3,4 FROM evaluator
+        "#,
+    )
+    .bind(old_observation)
+    .bind(f.evaluator_id)
+    .bind(old_item)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let booked = request_observation(&pool, &f).await;
+    assert_eq!(booked.template_id, f.template.id);
+    let mut sections = template_input().sections;
+    let mut new_topic = sections[0].items.remove(0);
+    new_topic.label = "New term topic".into();
+    sections[1].items.push(new_topic);
+    let changes = UpdateSupervisionTemplateRequest {
+        sections: Some(sections),
+        rating_max: Some(7),
+        ..Default::default()
+    };
+    assert!(matches!(
+        services::update_template_for_term(&pool, f.template.id, Some(old_term), changes.clone())
+            .await,
+        Err(AppError::Conflict(_))
+    ));
+    assert!(matches!(
+        services::update_template(&pool, f.template.id, changes.clone()).await,
+        Err(AppError::Conflict(_))
+    ));
+    let saved =
+        services::update_template_for_term(&pool, f.template.id, Some(current_term), changes)
+            .await
+            .unwrap();
+    assert_ne!(saved.id, f.template.id);
+    assert_eq!(saved.rating_max, 7);
+    let next_change = UpdateSupervisionTemplateRequest {
+        title: Some("Edited term rubric".into()),
+        ..Default::default()
+    };
+    assert!(matches!(
+        services::update_template_for_term(
+            &pool,
+            f.template.id,
+            Some(current_term),
+            next_change.clone(),
+        )
+        .await,
+        Err(AppError::Conflict(_))
+    ));
+    let edited =
+        services::update_template_for_term(&pool, saved.id, Some(current_term), next_change)
+            .await
+            .unwrap();
+    assert_eq!(edited.id, saved.id);
+    assert_eq!(edited.title, "Edited term rubric");
+    let labels: Vec<_> = saved
+        .sections
+        .iter()
+        .flat_map(|section| &section.items)
+        .map(|item| item.label.as_str())
+        .collect();
+    assert!(labels.contains(&"New term topic"));
+    assert!(!labels.contains(&"Lesson clarity"));
+    assert_eq!(
+        saved
+            .steps
+            .iter()
+            .map(|step| &step.step_code)
+            .collect::<Vec<_>>(),
+        f.template
+            .steps
+            .iter()
+            .map(|step| &step.step_code)
+            .collect::<Vec<_>>()
+    );
+    let old_template = services::get_template(&pool, f.template.id).await.unwrap();
+    assert_eq!(old_template.rating_max, 5);
+    assert_eq!(old_template.sections[0].items[0].id, old_item);
+    let old_result: (Uuid, Uuid, i32) = sqlx::query_as(
+        "SELECT o.template_id,r.template_item_id,r.rating_score::int
+         FROM supervision_observations o JOIN supervision_evaluator_responses r ON r.observation_id=o.id
+         WHERE o.id=$1",
+    )
+    .bind(old_observation)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(old_result, (f.template.id, old_item, 4));
+    let rebound = services::get_observation(&pool, booked.id).await.unwrap();
+    assert_eq!(rebound.template_id, saved.id);
+    assert_eq!(rebound.status, booked.status);
+    assert_eq!(rebound.periods[0].id, booked.periods[0].id);
+
+    let future = services::request_observation(
+        &pool,
+        f.teacher_id,
+        input_at(&pool, &f, f.teacher_id, f.observed_at + Duration::hours(1)).await,
+    )
+    .await
+    .unwrap();
+    assert_eq!(future.template_id, saved.id);
+    let assigned = services::update_observation(
+        &pool,
+        f.actor_id,
+        booked.id,
+        UpdateSupervisionObservationRequest {
+            template_id: Some(f.template.id),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(assigned.template_id, saved.id);
+
+    for (term, expected, excluded) in [
+        (current_term, saved.id, f.template.id),
+        (old_term, f.template.id, saved.id),
+    ] {
+        let summaries = services::list_template_summaries_with_query(
+            &pool,
+            SupervisionTemplateSummaryQuery {
+                academic_term_id: Some(term),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert!(summaries.iter().any(|item| item.id == expected));
+        assert!(summaries.iter().all(|item| item.id != excluded));
+        let cycles = services::list_cycles(
+            &pool,
+            SupervisionCycleQuery {
+                academic_year_id: f.cycle.academic_year_id,
+                academic_term_id: Some(term),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            cycles
+                .iter()
+                .find(|cycle| cycle.id == f.cycle.id)
+                .unwrap()
+                .template_id,
+            expected
+        );
+    }
+    let catalog = services::list_template_summaries_with_query(
+        &pool,
+        SupervisionTemplateSummaryQuery {
+            catalog_only: Some(true),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(catalog.iter().any(|item| item.id == f.template.id));
+    assert!(catalog.iter().all(|item| item.id != saved.id));
+}
+
+#[tokio::test]
+async fn supervision_same_term_evaluation_evidence_refuses_a_rubric_fork() {
+    let pool = migrated_pool("supervision_term_rubric_evidence").await;
+    let f = insert_fixture(&pool).await;
+    let request = request_observation(&pool, &f).await;
+    let planned = approve_with(&pool, &f, request.id, vec![f.evaluator_id]).await;
+    let evaluator = planned.evaluators[0].id;
+    let item = f.template.sections[0].items[0].id;
+    let update = || {
+        services::update_template_for_term(
+            &pool,
+            f.template.id,
+            Some(f.academic_term_id),
+            UpdateSupervisionTemplateRequest {
+                rating_max: Some(6),
+                ..Default::default()
+            },
+        )
+    };
+
+    sqlx::query(
+        "INSERT INTO supervision_evaluator_responses(observation_id,evaluator_id,template_item_id,rating_score)
+         VALUES($1,$2,$3,3)",
+    )
+    .bind(request.id)
+    .bind(evaluator)
+    .bind(item)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(matches!(update().await, Err(AppError::Conflict(_))));
+    sqlx::query("DELETE FROM supervision_evaluator_responses WHERE evaluator_id=$1")
+        .bind(evaluator)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for (status, reopened) in [("draft", true), ("submitted", false)] {
+        sqlx::query(
+            "UPDATE supervision_evaluators SET status=$2,submission_reopened=$3 WHERE id=$1",
+        )
+        .bind(evaluator)
+        .bind(status)
+        .bind(reopened)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert!(matches!(update().await, Err(AppError::Conflict(_))));
+    }
+    let actual = services::get_observation(&pool, request.id).await.unwrap();
+    assert_eq!(actual.template_id, f.template.id);
+    let revisions: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM supervision_templates WHERE source_template_id=$1",
+    )
+    .bind(f.template.id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(revisions, 0);
+}
+
+#[tokio::test]
+async fn supervision_planning_term_deletion_retires_its_rubric_after_its_bookings_are_removed() {
+    use school_academic_core::services::years_terms::delete_term;
+
+    let pool = migrated_pool("supervision_term_rubric_deletion").await;
+    let f = insert_fixture(&pool).await;
+    let term = insert_rubric_term(&pool, f.academic_term_id, "planning").await;
+    let revision = services::update_template_for_term(
+        &pool,
+        f.template.id,
+        Some(term),
+        UpdateSupervisionTemplateRequest {
+            title: Some("Planning term rubric".into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let observation_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO supervision_observations
+            (cycle_id,academic_year_id,academic_term_id,observed_user_id,template_id)
+         VALUES ($1,$2,$3,$4,$5) RETURNING id",
+    )
+    .bind(f.cycle.id)
+    .bind(f.cycle.academic_year_id)
+    .bind(term)
+    .bind(f.teacher_id)
+    .bind(revision.id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(matches!(
+        delete_term(&pool, f.actor_id, term).await,
+        Err(AppError::Conflict(_))
+    ));
+    sqlx::query("DELETE FROM supervision_observations WHERE id=$1")
+        .bind(observation_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    delete_term(&pool, f.actor_id, term).await.unwrap();
+    assert!(matches!(
+        services::get_template(&pool, revision.id).await,
+        Err(AppError::NotFound(_))
+    ));
+    assert!(services::get_template(&pool, f.template.id).await.is_ok());
+}
+
 #[tokio::test]
 async fn supervision_accepted_empty_evaluation_protects_the_rubric_structure() {
     let pool = migrated_pool("supervision_empty_evaluation_rubric_lock").await;
@@ -3884,9 +4249,10 @@ async fn supervision_accepted_empty_evaluation_protects_the_rubric_structure() {
     {
         item.required = false;
     }
-    let optional_template = services::update_template(
+    let optional_template = services::update_template_for_term(
         &pool,
         f.template.id,
+        Some(f.academic_term_id),
         UpdateSupervisionTemplateRequest {
             sections: Some(optional_sections),
             ..Default::default()
@@ -3912,9 +4278,10 @@ async fn supervision_accepted_empty_evaluation_protects_the_rubric_structure() {
     .unwrap();
     assert_eq!(partial.status, SupervisionObservationStatus::Planned);
     assert!(matches!(
-        services::update_template(
+        services::update_template_for_term(
             &pool,
-            f.template.id,
+            optional_template.id,
+            Some(f.academic_term_id),
             UpdateSupervisionTemplateRequest {
                 title: Some("Changed in a denied update".into()),
                 sections: Some(template_input().sections),
@@ -3924,14 +4291,17 @@ async fn supervision_accepted_empty_evaluation_protects_the_rubric_structure() {
         .await,
         Err(AppError::Conflict(_))
     ));
-    let current = services::get_template(&pool, f.template.id).await.unwrap();
+    let current = services::get_template(&pool, optional_template.id)
+        .await
+        .unwrap();
     assert_eq!(
         serde_json::to_value(current).unwrap(),
-        serde_json::to_value(optional_template).unwrap()
+        serde_json::to_value(&optional_template).unwrap()
     );
-    services::update_template(
+    services::update_template_for_term(
         &pool,
-        f.template.id,
+        optional_template.id,
+        Some(f.academic_term_id),
         UpdateSupervisionTemplateRequest {
             title: Some("Refined title".into()),
             ..Default::default()
@@ -4046,10 +4416,79 @@ async fn supervision_confirmed_roster_replacement_releases_only_with_submitted_r
 #[tokio::test]
 async fn supervision_publication_migration_reconciles_pending_rows_and_preserves_read_grants() {
     let pool = migrated_pool_through("supervision_publication_migration", 1, 168).await;
-    let f = insert_fixture(&pool).await;
-    let observation = request_observation(&pool, &f).await;
-    sqlx::query("UPDATE supervision_observations SET status='planned',approved_at=now(),approved_by=$2 WHERE id=$1")
-        .bind(observation.id).bind(f.actor_id).execute(&pool).await.unwrap();
+    let actor_id = test_user(&pool, "migration-actor").await;
+    let teacher_id = test_user(&pool, "migration-teacher").await;
+    let evaluator_id = test_user(&pool, "migration-evaluator").await;
+    let second_evaluator_id = test_user(&pool, "migration-second-evaluator").await;
+    let template_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO supervision_templates(title,status,created_by)
+         VALUES ('Migration rubric','active',$1) RETURNING id",
+    )
+    .bind(actor_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let items: Vec<(Uuid, String)> = sqlx::query_as(
+        r#"
+        WITH section AS (
+            INSERT INTO supervision_template_sections(template_id,title) VALUES ($1,'Teaching')
+            RETURNING id
+        )
+        INSERT INTO supervision_template_items(section_id,label,item_type,required,sort_order)
+        SELECT section.id, items.label, items.item_type, items.required, items.sort_order
+        FROM section CROSS JOIN (VALUES ('Clarity','rating',true,1),
+                                        ('Teaching comment','text',true,2),
+                                        ('Engagement','rating',false,3))
+            AS items(label,item_type,required,sort_order)
+        RETURNING id,label
+        "#,
+    )
+    .bind(template_id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let item_id = |label| items.iter().find(|(_, entry)| entry == label).unwrap().0;
+    let rating_id = item_id("Clarity");
+    let text_id = item_id("Teaching comment");
+    let (academic_year_id, academic_term_id): (Uuid, Uuid) = sqlx::query_as(
+        "SELECT term.academic_year_id,term.id FROM academic_terms term
+         JOIN academic_years year ON year.id=term.academic_year_id
+         WHERE term.status='active' AND year.status='active' ORDER BY term.id LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let observation_id: Uuid = sqlx::query_scalar(
+        r#"
+        WITH cycle AS (
+            INSERT INTO supervision_cycles(academic_year_id,title,template_id,status,created_by)
+            VALUES ($1,'Migration cycle',$3,'open',$5) RETURNING id
+        )
+        INSERT INTO supervision_observations(cycle_id,academic_year_id,academic_term_id,
+            observed_user_id,template_id,status,approved_at,approved_by)
+        SELECT id,$1,$2,$4,$3,'planned',now(),$5 FROM cycle
+        RETURNING id
+        "#,
+    )
+    .bind(academic_year_id)
+    .bind(academic_term_id)
+    .bind(template_id)
+    .bind(teacher_id)
+    .bind(actor_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO supervision_observation_periods
+            (observation_id,position,academic_year_id,academic_term_id,observed_at,manual_period_label,lesson_snapshot)
+         VALUES ($1,1,$2,$3,'2026-11-29T03:00:00Z','Migrated period','{}')",
+    )
+    .bind(observation_id)
+    .bind(academic_year_id)
+    .bind(academic_term_id)
+    .execute(&pool)
+    .await
+    .unwrap();
 
     let complete = (true, "submitted", Some(Some(4.0)), "Retained answer");
     let missing_rating = (true, "submitted", None, "Retained answer");
@@ -4084,8 +4523,6 @@ async fn supervision_publication_migration_reconciles_pending_rows_and_preserves
         ("published", vec![missing_rating], "published", false),
         ("completed", vec![blank_text], "completed", false),
     ];
-    let rating_id = f.template.sections[0].items[0].id;
-    let text_id = f.template.sections[0].items[1].id;
     let mut reopened = Vec::new();
     let mut migrated = Vec::new();
     for (index, (status, evidence, expected, should_reopen)) in fixtures.into_iter().enumerate() {
@@ -4096,7 +4533,7 @@ async fn supervision_publication_migration_reconciles_pending_rows_and_preserves
                 to_jsonb(o)||jsonb_build_object('id',$2::uuid,'status',$3::text))).*
             FROM supervision_observations o WHERE id=$1",
         )
-        .bind(observation.id)
+        .bind(observation_id)
         .bind(id)
         .bind(status)
         .execute(&pool)
@@ -4108,7 +4545,7 @@ async fn supervision_publication_migration_reconciles_pending_rows_and_preserves
                 to_jsonb(p)||jsonb_build_object('id',uuidv7(),'observation_id',$2::uuid))).*
             FROM supervision_observation_periods p WHERE observation_id=$1",
         )
-        .bind(observation.id)
+        .bind(observation_id)
         .bind(id)
         .execute(&pool)
         .await
@@ -4116,12 +4553,12 @@ async fn supervision_publication_migration_reconciles_pending_rows_and_preserves
         // A legacy import may have a submitted status without a timestamp.
         let imported_without_timestamp = index == 3;
         let first_evaluator = if imported_without_timestamp {
-            f.actor_id
+            actor_id
         } else {
-            f.evaluator_id
+            evaluator_id
         };
         for (user_id, (required, evaluator_status, score, answer)) in
-            [first_evaluator, f.second_evaluator_id]
+            [first_evaluator, second_evaluator_id]
                 .into_iter()
                 .zip(evidence)
         {
@@ -4155,7 +4592,7 @@ async fn supervision_publication_migration_reconciles_pending_rows_and_preserves
         sqlx::query(
             "INSERT INTO supervision_actions (observation_id,actor_user_id,action_kind,from_status,to_status,comment)
              VALUES ($1,$2,'subject_group_certified','evaluators_submitted','approved','Historical evidence')",
-        ).bind(id).bind(f.actor_id).execute(&pool).await.unwrap();
+        ).bind(id).bind(actor_id).execute(&pool).await.unwrap();
         migrated.push((id, status, expected));
     }
 
@@ -4192,7 +4629,7 @@ async fn supervision_publication_migration_reconciles_pending_rows_and_preserves
     let delegation_id: Uuid = sqlx::query_scalar(
         "INSERT INTO organization_permission_delegations (from_user_id,to_user_id,permission_id,reason,started_at,expires_at)
          VALUES ($1,$2,$3,'Coverage',now()-interval '1 day',now()+interval '1 day') RETURNING id",
-    ).bind(f.actor_id).bind(f.evaluator_id).bind(approval_id).fetch_one(&pool).await.unwrap();
+    ).bind(actor_id).bind(evaluator_id).bind(approval_id).fetch_one(&pool).await.unwrap();
     let delegation_snapshot = || {
         sqlx::query_as::<_, (Uuid, serde_json::Value)>(
         "SELECT permission_id,to_jsonb(d)-'permission_id' FROM organization_permission_delegations d WHERE id=$1",
@@ -4226,7 +4663,7 @@ async fn supervision_publication_migration_reconciles_pending_rows_and_preserves
     )
     .bind(unit_id)
     .bind(existing_read_id)
-    .bind(f.actor_id)
+    .bind(actor_id)
     .bind(position)
     .execute(&pool)
     .await
@@ -4243,8 +4680,8 @@ async fn supervision_publication_migration_reconciles_pending_rows_and_preserves
             (from_user_id,to_user_id,permission_id,revoked_at)
          VALUES ($1,$2,$3,now()) RETURNING id",
     )
-    .bind(f.actor_id)
-    .bind(f.evaluator_id)
+    .bind(actor_id)
+    .bind(evaluator_id)
     .bind(approval_id)
     .fetch_one(&pool)
     .await
@@ -4362,12 +4799,14 @@ async fn supervision_publication_migration_reconciles_pending_rows_and_preserves
     .unwrap();
     assert_eq!(revoked_permission, approval_id);
 
+    school_test_db::run_test_migrations(&pool).await;
+    let template = services::get_template(&pool, template_id).await.unwrap();
     let repair_id = migrated[3].0;
     let assignment_id = reopened[0];
     assert!(matches!(
         services::return_observation_request(
             &pool,
-            f.actor_id,
+            actor_id,
             repair_id,
             ReturnObservationRequest { comment: None }
         )
@@ -4377,10 +4816,10 @@ async fn supervision_publication_migration_reconciles_pending_rows_and_preserves
     assert!(matches!(
         services::update_observation(
             &pool,
-            f.actor_id,
+            actor_id,
             repair_id,
             UpdateSupervisionObservationRequest {
-                template_id: Some(f.template.id),
+                template_id: Some(template_id),
                 ..Default::default()
             }
         )
@@ -4389,7 +4828,7 @@ async fn supervision_publication_migration_reconciles_pending_rows_and_preserves
     ));
     let roster = services::replace_observation_evaluators(
         &pool,
-        f.actor_id,
+        actor_id,
         repair_id,
         ReplaceObservationEvaluatorsRequest { evaluators: vec![] },
     )
@@ -4405,9 +4844,9 @@ async fn supervision_publication_migration_reconciles_pending_rows_and_preserves
     );
     let repaired = services::submit_my_evaluation(
         &pool,
-        f.actor_id,
+        actor_id,
         repair_id,
-        evaluation_responses(&f.template, 4.0),
+        evaluation_responses(&template, 4.0),
     )
     .await
     .unwrap();
@@ -5331,6 +5770,94 @@ async fn supervision_legacy_unknown_ends_conflict_as_points_without_invented_dur
         .periods[0]
         .ends_at
         .is_none());
+}
+
+#[tokio::test]
+async fn supervision_http_template_query_errors_use_api_envelope() {
+    use crate::integration_tests::auth::session_http_tests::protected_router::ProtectedFixture;
+    use crate::integration_tests::permission_coverage::{
+        coverage_actor, coverage_request, coverage_router,
+    };
+    use crate::test_permission_codes as codes;
+    use axum::http::{Method, StatusCode};
+    use serde_json::{json, Value};
+
+    let pool = migrated_pool_with_connections("supervision_template_query_http", 4).await;
+    school_test_db::run_test_migrations(&pool).await;
+    let f = insert_fixture(&pool).await;
+    let auth =
+        ProtectedFixture::with_prepared_tenant_pool("supervision_template_query_http", pool).await;
+    let _lease = auth
+        .runtime
+        .pool_manager
+        .get_pool("test-pool://session-router-tenant-a", "tenant-a")
+        .await
+        .unwrap();
+    let manager = coverage_actor(&auth, &[codes::SUPERVISION_MANAGE_SCHOOL], 201).await;
+    let reader = coverage_actor(&auth, &[codes::SUPERVISION_READ_SCHOOL], 202).await;
+    let app = coverage_router(&auth);
+    let summaries = "/api/supervision/templates/summaries";
+    let template = format!("/api/supervision/templates/{}", f.template.id);
+    for (method, path, query) in [
+        (Method::GET, summaries, "academicTermId=invalid"),
+        (Method::GET, summaries, "catalogOnly=invalid"),
+        (Method::GET, summaries, "unknown=1"),
+        (Method::PATCH, template.as_str(), "academicTermId=invalid"),
+        (Method::PATCH, template.as_str(), "catalogOnly=true"),
+    ] {
+        let (status, body) = coverage_request(
+            &app,
+            &auth,
+            &manager,
+            method,
+            &format!("{path}?{query}"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}?{query}");
+        assert_eq!(
+            body,
+            json!({"success": false, "error": "ตัวกรองแบบประเมินนิเทศไม่ถูกต้อง"})
+        );
+    }
+    let (status, _) = coverage_request(
+        &app,
+        &auth,
+        &reader,
+        Method::PATCH,
+        &format!("{template}?academicTermId=invalid"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let valid_query = format!("academicTermId={}", f.academic_term_id);
+    let (status, body) = coverage_request(
+        &app,
+        &auth,
+        &reader,
+        Method::GET,
+        &format!("{summaries}?{valid_query}&catalogOnly=true"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["data"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| { item["id"] == json!(f.template.id) }));
+    let (status, body) = coverage_request(
+        &app,
+        &auth,
+        &manager,
+        Method::PATCH,
+        &format!("{template}?{valid_query}"),
+        json!({"title":"Term rubric"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["data"]["title"], "Term rubric");
 }
 
 #[tokio::test]

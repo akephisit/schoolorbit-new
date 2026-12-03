@@ -162,10 +162,24 @@ pub(crate) mod promotion_runs {
 #[cfg(test)]
 pub(crate) mod term_preparation {
     pub(crate) use school_academic_lifecycle::services::term_preparation::{
-        normalize_input, preview, validate_checksum,
+        normalize_input, validate_checksum,
     };
 
     use super::*;
+
+    pub(crate) async fn preview(
+        pool: &PgPool,
+        actor: &ActorContext,
+        input: PreviewTermPreparationInput,
+    ) -> Result<TermPreparationWorkspace, AppError> {
+        school_academic_lifecycle::services::term_preparation::preview(
+            providers().as_ref(),
+            pool,
+            actor,
+            input,
+        )
+        .await
+    }
 
     pub(crate) async fn apply(
         pool: &PgPool,

@@ -125327,6 +125327,15 @@
               "format": "uuid",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "academicTermId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -125388,7 +125397,7 @@
                 }
               }
             },
-            "description": "Supervision template not found"
+            "description": "Supervision template or academic term not found"
           },
           "409": {
             "content": {
@@ -125398,7 +125407,7 @@
                 }
               }
             },
-            "description": "Template rubric already has submission evidence"
+            "description": "Academic context is closed or the selected rubric cannot be changed"
           }
         },
         "tags": [
@@ -125471,6 +125480,25 @@
     "/api/supervision/templates/summaries": {
       "get": {
         "operationId": "listSupervisionTemplateSummaries",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "academicTermId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "catalogOnly",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -125481,6 +125509,16 @@
               }
             },
             "description": "Template summaries without rubric contents"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid template query"
           },
           "401": {
             "content": {
@@ -125501,6 +125539,16 @@
               }
             },
             "description": "Supervision access denied"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Academic term not found"
           }
         },
         "tags": [

@@ -1,7 +1,8 @@
 use super::super::models::{AcademicTermStatus, AcademicYearStatus};
 use school_database::DbSession;
 use school_errors::AppError;
-use sqlx::{Postgres, Transaction};
+use school_tenancy::{ObservedConnection, TenantPool};
+use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 // Two-int advisory keys occupy a different namespace from existing bigint entity locks.
@@ -68,6 +69,48 @@ pub async fn lock_transition(tx: &mut Transaction<'_, Postgres>) -> Result<(), A
         .execute()
         .await?;
     Ok(())
+}
+
+/// Acquire the transition lock before beginning a transaction that needs a
+/// stable snapshot of writes committed by the preceding lock holder.
+pub async fn checkout_transition_session(
+    pool: &PgPool,
+    operation: &'static str,
+) -> Result<ObservedConnection, AppError> {
+    let mut connection = TenantPool::observed_checkout_pool(pool, operation).await?;
+    // Cancellation can occur after PostgreSQL grants the lock but before the
+    // response arrives. Never return that session to the pool implicitly.
+    connection.close_on_drop();
+    DbSession::new(&mut *connection)
+        .query(
+            "academic_core.services.lifecycle_guard.checkout_transition_session",
+            "SELECT pg_advisory_lock($1,$2)",
+        )
+        .bind(TRANSITION_NAMESPACE)
+        .bind(TRANSITION_KEY)
+        .execute()
+        .await?;
+    Ok(connection)
+}
+
+pub async fn release_transition_session(mut connection: ObservedConnection) {
+    let result: Result<bool, sqlx::Error> = DbSession::new(&mut *connection)
+        .scalar(
+            "academic_core.services.lifecycle_guard.release_transition_session",
+            "SELECT pg_advisory_unlock($1,$2)",
+        )
+        .bind(TRANSITION_NAMESPACE)
+        .bind(TRANSITION_KEY)
+        .fetch_one()
+        .await;
+    match result {
+        Ok(true) => connection.return_to_pool().await,
+        Ok(false) => tracing::warn!("Academic transition session no longer held its lock"),
+        Err(error) => tracing::warn!(
+            error = school_database::error_class(&error),
+            "Failed to release the academic transition session lock"
+        ),
+    }
 }
 
 /// Lock ordering is tenant transition, year, term, then the caller's entities.

@@ -14,6 +14,7 @@ use school_errors::AppError;
 
 use super::lifecycle::{require_context_writes, require_cycle_write};
 use super::shared::{parse_cycle_status, parse_target_type};
+use super::template_scope::template_scope;
 
 #[derive(Debug, sqlx::FromRow)]
 struct SupervisionCycleRow {
@@ -55,13 +56,15 @@ pub async fn list_cycles(
         .query_as::<SupervisionCycleRow>(
             "supervision.services.cycles.list_cycles",
             r#"
-        SELECT id, academic_year_id, academic_term_id, title, description,
-               template_id,
-               status, observation_start_date, observation_end_date, created_by, created_at, updated_at
-        FROM supervision_cycles
-        WHERE academic_year_id = $1
-          AND ($2::uuid IS NULL OR academic_term_id = $2 OR academic_term_id IS NULL)
-        ORDER BY academic_term_id NULLS FIRST, created_at DESC
+        SELECT c.id, c.academic_year_id, c.academic_term_id, c.title, c.description,
+               COALESCE(revision.id, c.template_id) AS template_id,
+               c.status, c.observation_start_date, c.observation_end_date, c.created_by, c.created_at, c.updated_at
+        FROM supervision_cycles c
+        LEFT JOIN supervision_templates revision ON revision.source_template_id = c.template_id
+             AND revision.academic_term_id = COALESCE(c.academic_term_id, $2)
+        WHERE c.academic_year_id = $1
+          AND ($2::uuid IS NULL OR c.academic_term_id = $2 OR c.academic_term_id IS NULL)
+        ORDER BY c.academic_term_id NULLS FIRST, c.created_at DESC
         "#,
         )
         .bind(query.academic_year_id)
@@ -99,11 +102,13 @@ async fn get_cycle_with_connection(
         .query_as::<SupervisionCycleRow>(
             "supervision.services.cycles.get_cycle_with_connection",
             r#"
-        SELECT id, academic_year_id, academic_term_id, title, description,
-               template_id,
-               status, observation_start_date, observation_end_date, created_by, created_at, updated_at
-        FROM supervision_cycles
-        WHERE id = $1
+        SELECT c.id, c.academic_year_id, c.academic_term_id, c.title, c.description,
+               COALESCE(revision.id, c.template_id) AS template_id,
+               c.status, c.observation_start_date, c.observation_end_date, c.created_by, c.created_at, c.updated_at
+        FROM supervision_cycles c
+        LEFT JOIN supervision_templates revision ON revision.source_template_id = c.template_id
+             AND revision.academic_term_id = c.academic_term_id
+        WHERE c.id = $1
         "#,
         )
         .bind(id)
@@ -142,6 +147,7 @@ pub async fn create_cycle(
             })?;
 
     require_context_writes(&mut tx, &[(input.academic_year_id, input.academic_term_id)]).await?;
+    let root_template_id = template_scope(&mut tx, input.template_id).await?.root_id;
     let status = input.status.unwrap_or(SupervisionCycleStatus::Draft);
     let cycle_id: Uuid = DbSession::new(&mut *tx)
         .scalar(
@@ -159,7 +165,7 @@ pub async fn create_cycle(
         .bind(input.academic_term_id)
         .bind(&input.title)
         .bind(&input.description)
-        .bind(input.template_id)
+        .bind(root_template_id)
         .bind(status.as_str())
         .bind(created_by)
         .bind(input.observation_start_date)
@@ -253,7 +259,9 @@ pub async fn update_cycle(
         .or(current.observation_end_date);
     let title = input.title.unwrap_or(current.title);
     let description = input.description.or(current.description);
-    let template_id = input.template_id.unwrap_or(current.template_id);
+    let template_id = template_scope(&mut tx, input.template_id.unwrap_or(current.template_id))
+        .await?
+        .root_id;
     let status = input.status.unwrap_or(current.status);
 
     if let Some(targets) = &input.targets {
