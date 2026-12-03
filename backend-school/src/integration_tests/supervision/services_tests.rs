@@ -5773,6 +5773,94 @@ async fn supervision_legacy_unknown_ends_conflict_as_points_without_invented_dur
 }
 
 #[tokio::test]
+async fn supervision_http_template_query_errors_use_api_envelope() {
+    use crate::integration_tests::auth::session_http_tests::protected_router::ProtectedFixture;
+    use crate::integration_tests::permission_coverage::{
+        coverage_actor, coverage_request, coverage_router,
+    };
+    use crate::test_permission_codes as codes;
+    use axum::http::{Method, StatusCode};
+    use serde_json::{json, Value};
+
+    let pool = migrated_pool_with_connections("supervision_template_query_http", 4).await;
+    school_test_db::run_test_migrations(&pool).await;
+    let f = insert_fixture(&pool).await;
+    let auth =
+        ProtectedFixture::with_prepared_tenant_pool("supervision_template_query_http", pool).await;
+    let _lease = auth
+        .runtime
+        .pool_manager
+        .get_pool("test-pool://session-router-tenant-a", "tenant-a")
+        .await
+        .unwrap();
+    let manager = coverage_actor(&auth, &[codes::SUPERVISION_MANAGE_SCHOOL], 201).await;
+    let reader = coverage_actor(&auth, &[codes::SUPERVISION_READ_SCHOOL], 202).await;
+    let app = coverage_router(&auth);
+    let summaries = "/api/supervision/templates/summaries";
+    let template = format!("/api/supervision/templates/{}", f.template.id);
+    for (method, path, query) in [
+        (Method::GET, summaries, "academicTermId=invalid"),
+        (Method::GET, summaries, "catalogOnly=invalid"),
+        (Method::GET, summaries, "unknown=1"),
+        (Method::PATCH, template.as_str(), "academicTermId=invalid"),
+        (Method::PATCH, template.as_str(), "catalogOnly=true"),
+    ] {
+        let (status, body) = coverage_request(
+            &app,
+            &auth,
+            &manager,
+            method,
+            &format!("{path}?{query}"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}?{query}");
+        assert_eq!(
+            body,
+            json!({"success": false, "error": "ตัวกรองแบบประเมินนิเทศไม่ถูกต้อง"})
+        );
+    }
+    let (status, _) = coverage_request(
+        &app,
+        &auth,
+        &reader,
+        Method::PATCH,
+        &format!("{template}?academicTermId=invalid"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let valid_query = format!("academicTermId={}", f.academic_term_id);
+    let (status, body) = coverage_request(
+        &app,
+        &auth,
+        &reader,
+        Method::GET,
+        &format!("{summaries}?{valid_query}&catalogOnly=true"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["data"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| { item["id"] == json!(f.template.id) }));
+    let (status, body) = coverage_request(
+        &app,
+        &auth,
+        &manager,
+        Method::PATCH,
+        &format!("{template}?{valid_query}"),
+        json!({"title":"Term rubric"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["data"]["title"], "Term rubric");
+}
+
+#[tokio::test]
 async fn supervision_http_booking_and_deletion_enforce_permissions_resource_scope_and_tenant_boundary(
 ) {
     use crate::integration_tests::auth::session_http_tests::protected_router::ProtectedFixture;

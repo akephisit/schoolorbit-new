@@ -80,6 +80,12 @@ fn parse_booking_query<T>(query: Result<Query<T>, QueryRejection>) -> Result<T, 
         .map_err(|_| AppError::BadRequest("ตัวกรองช่วงเวลานิเทศไม่ถูกต้อง".into()))
 }
 
+fn parse_template_query<T>(query: Result<Query<T>, QueryRejection>) -> Result<T, AppError> {
+    query
+        .map(|Query(query)| query)
+        .map_err(|_| AppError::BadRequest("ตัวกรองแบบประเมินนิเทศไม่ถูกต้อง".into()))
+}
+
 #[cfg_attr(feature = "api-docs", utoipa::path(
     get, path = "/api/supervision/calendar", operation_id = "listSupervisionCalendar", tag = "supervision",
     params(SupervisionCalendarQuery),
@@ -357,10 +363,11 @@ pub async fn list_templates(
 pub async fn list_template_summaries(
     State(state): State<SupervisionHttpState>,
     Extension(session): Extension<AuthenticatedSession>,
-    Query(query): Query<SupervisionTemplateSummaryQuery>,
+    query: Result<Query<SupervisionTemplateSummaryQuery>, QueryRejection>,
 ) -> Result<impl IntoResponse, AppError> {
     let context = actor_tenant_context_from_session(&state.auth_runtime, &session).await?;
     supervision_access_policy::require_supervision_access(&context.actor)?;
+    let query = parse_template_query(query)?;
     let items = services::list_template_summaries_with_query(&context.tenant.pool, query).await?;
     Ok(
         Json(ApiResponse::ok(ItemsData::<SupervisionTemplateSummary> {
@@ -443,12 +450,13 @@ pub async fn update_template(
     State(state): State<SupervisionHttpState>,
     Extension(session): Extension<AuthenticatedSession>,
     Path(id): Path<Uuid>,
-    Query(query): Query<SupervisionTemplateQuery>,
+    query: Result<Query<SupervisionTemplateQuery>, QueryRejection>,
     Json(payload): Json<UpdateSupervisionTemplateRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     let context = actor_tenant_context_from_session(&state.auth_runtime, &session).await?;
     supervision_access_policy::require_manage_school(&context.actor)?;
 
+    let query = parse_template_query(query)?;
     let template = services::update_template_for_term(
         &context.tenant.pool,
         id,

@@ -68062,7 +68062,9 @@ export interface operations {
 	};
 	updateSupervisionTemplate: {
 		parameters: {
-			query?: never;
+			query?: {
+				academicTermId?: string;
+			};
 			header?: never;
 			path: {
 				/** @description Supervision template ID */
@@ -68112,7 +68114,7 @@ export interface operations {
 					'application/json': components['schemas']['ApiErrorResponse'];
 				};
 			};
-			/** @description Supervision template not found */
+			/** @description Supervision template or academic term not found */
 			404: {
 				headers: {
 					[name: string]: unknown;
@@ -68121,7 +68123,7 @@ export interface operations {
 					'application/json': components['schemas']['ApiErrorResponse'];
 				};
 			};
-			/** @description Template rubric already has submission evidence */
+			/** @description Academic context is closed or the selected rubric cannot be changed */
 			409: {
 				headers: {
 					[name: string]: unknown;
@@ -68184,7 +68186,10 @@ export interface operations {
 	};
 	listSupervisionTemplateSummaries: {
 		parameters: {
-			query?: never;
+			query?: {
+				academicTermId?: string;
+				catalogOnly?: boolean;
+			};
 			header?: never;
 			path?: never;
 			cookie?: never;
@@ -68200,6 +68205,15 @@ export interface operations {
 					'application/json': components['schemas']['ApiResponse_ItemsData_SupervisionTemplateSummary'];
 				};
 			};
+			/** @description Invalid template query */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ApiErrorResponse'];
+				};
+			};
 			/** @description Authentication required */
 			401: {
 				headers: {
@@ -68211,6 +68225,15 @@ export interface operations {
 			};
 			/** @description Supervision access denied */
 			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ApiErrorResponse'];
+				};
+			};
+			/** @description Academic term not found */
+			404: {
 				headers: {
 					[name: string]: unknown;
 				};
