@@ -4296,7 +4296,7 @@ async fn supervision_accepted_empty_evaluation_protects_the_rubric_structure() {
         .unwrap();
     assert_eq!(
         serde_json::to_value(current).unwrap(),
-        serde_json::to_value(optional_template).unwrap()
+        serde_json::to_value(&optional_template).unwrap()
     );
     services::update_template_for_term(
         &pool,
