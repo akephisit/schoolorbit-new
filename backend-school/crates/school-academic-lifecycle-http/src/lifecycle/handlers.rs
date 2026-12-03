@@ -184,7 +184,13 @@ pub async fn preview_term_preparation(
 ) -> Result<Json<ApiResponse<TermPreparationWorkspace>>, AppError> {
     let context = actor_tenant_context_from_session(&state.auth_runtime, &session).await?;
     Ok(Json(ApiResponse::ok(
-        services::preview_term_preparation(&context.tenant.pool, &context.actor, input).await?,
+        services::preview_term_preparation(
+            state.lifecycle_providers.as_ref(),
+            &context.tenant.pool,
+            &context.actor,
+            input,
+        )
+        .await?,
     )))
 }
 

@@ -3,8 +3,8 @@ use std::{collections::HashMap, sync::Arc};
 use async_trait::async_trait;
 use chrono::NaiveDate;
 use school_academic_core::ports::{
-    PendingTermWork, TermPreparationContext, TermPreparationMappingKind,
-    TermPreparationModuleOutcome,
+    PendingTermWork, SupervisionPreparationRubric, TermPreparationContext,
+    TermPreparationMappingKind, TermPreparationModuleOutcome,
 };
 use school_academic_lifecycle::ports::{ExternalLifecyclePort, RegistrationOutcome};
 use school_errors::AppError;
@@ -214,5 +214,15 @@ impl ExternalLifecyclePort for ApplicationLifecycleProviders {
             date_mappings,
         )
         .await
+    }
+
+    async fn inspect_supervision_preparation_rubrics(
+        &self,
+        transaction: &mut Transaction<'_, Postgres>,
+        source_term_id: Uuid,
+        target_term_id: Uuid,
+    ) -> Result<Vec<SupervisionPreparationRubric>, AppError> {
+        school_supervision::services::inspect_rubrics(transaction, source_term_id, target_term_id)
+            .await
     }
 }

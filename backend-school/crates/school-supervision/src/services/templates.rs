@@ -10,12 +10,17 @@ use crate::models::{
     CreateSupervisionTemplateStepRequest, SupervisionTemplate, SupervisionTemplateItem,
     SupervisionTemplateItemType, SupervisionTemplateSection, SupervisionTemplateStatus,
     SupervisionTemplateStep, SupervisionTemplateStepActorKind, SupervisionTemplateSummary,
-    UpdateSupervisionTemplateRequest,
+    SupervisionTemplateSummaryQuery, UpdateSupervisionTemplateRequest,
 };
+use school_academic_core::services::lifecycle_guard;
 use school_errors::AppError;
 
+use super::lifecycle::require_context_writes;
 use super::shared::{
     parse_step_action_kind, parse_step_actor_kind, parse_template_item_type, parse_template_status,
+};
+use super::template_scope::{
+    copy_template_for_term, require_no_rubric_evidence, template_scope, term_template_id,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,16 +109,27 @@ struct TemplateSummaryRow {
 pub async fn list_template_summaries(
     pool: &PgPool,
 ) -> Result<Vec<SupervisionTemplateSummary>, AppError> {
+    list_template_summaries_with_query(pool, SupervisionTemplateSummaryQuery::default()).await
+}
+
+pub async fn list_template_summaries_with_query(
+    pool: &PgPool,
+    query: SupervisionTemplateSummaryQuery,
+) -> Result<Vec<SupervisionTemplateSummary>, AppError> {
     let mut connection = school_tenancy::TenantPool::observed_checkout_pool(
         pool,
         "supervision.list_template_summaries",
     )
     .await?;
-    list_template_summaries_on_connection(&mut connection).await
+    if let Some(term_id) = query.academic_term_id {
+        academic_year_for_term(&mut connection, term_id).await?;
+    }
+    list_template_summaries_on_connection(&mut connection, query).await
 }
 
-pub async fn list_template_summaries_on_connection(
+async fn list_template_summaries_on_connection(
     connection: &mut sqlx::PgConnection,
+    query: SupervisionTemplateSummaryQuery,
 ) -> Result<Vec<SupervisionTemplateSummary>, AppError> {
     let rows = DbSession::new(&mut *connection)
         .query_as::<TemplateSummaryRow>(
@@ -134,9 +150,17 @@ pub async fn list_template_summaries_on_connection(
         FROM supervision_templates t
         LEFT JOIN section_counts s ON s.template_id = t.id
         LEFT JOIN item_counts i ON i.template_id = t.id
+        WHERE ($1::uuid IS NULL AND (NOT $2 OR t.source_template_id IS NULL))
+           OR t.academic_term_id = $1
+           OR ($1::uuid IS NOT NULL AND t.source_template_id IS NULL AND NOT EXISTS (
+                SELECT 1 FROM supervision_templates revision
+                WHERE revision.source_template_id = t.id AND revision.academic_term_id = $1
+           ))
         ORDER BY t.created_at DESC, t.id
     "#,
         )
+        .bind(query.academic_term_id)
+        .bind(query.catalog_only.unwrap_or(false))
         .fetch_all()
         .await?;
     rows.into_iter()
@@ -473,7 +497,90 @@ pub async fn update_template(
     id: Uuid,
     input: UpdateSupervisionTemplateRequest,
 ) -> Result<SupervisionTemplate, AppError> {
-    let current = get_template(pool, id).await?;
+    update_template_for_term(pool, id, None, input).await
+}
+
+async fn academic_year_for_term(
+    connection: &mut sqlx::PgConnection,
+    term_id: Uuid,
+) -> Result<Uuid, AppError> {
+    DbSession::new(connection)
+        .scalar(
+            "supervision.templates.academic_year_for_term",
+            "SELECT academic_year_id FROM academic_terms WHERE id = $1",
+        )
+        .bind(term_id)
+        .fetch_optional()
+        .await?
+        .ok_or_else(|| AppError::NotFound("ไม่พบภาคเรียน".into()))
+}
+
+pub async fn update_template_for_term(
+    pool: &PgPool,
+    id: Uuid,
+    term_id: Option<Uuid>,
+    input: UpdateSupervisionTemplateRequest,
+) -> Result<SupervisionTemplate, AppError> {
+    let mut tx =
+        school_tenancy::TenantPool::begin_observed(&pool, "supervision.templates.update_template")
+            .await
+            .map_err(|error| {
+                tracing::error!(
+                    "Failed to begin update supervision template transaction: {}",
+                    school_database::error_class(&error)
+                );
+                AppError::InternalServerError("ไม่สามารถเริ่มแก้ไขแบบประเมินนิเทศได้".to_string())
+            })?;
+
+    lifecycle_guard::lock_transition_shared(&mut tx).await?;
+    if let Some(term_id) = term_id {
+        let year_id = academic_year_for_term(&mut tx, term_id).await?;
+        require_context_writes(&mut tx, &[(year_id, Some(term_id))]).await?;
+    }
+    let scope = template_scope(&mut tx, id).await?;
+    if scope.academic_term_id.is_some() && scope.academic_term_id != term_id {
+        return Err(AppError::Conflict(
+            "แบบประเมินนี้อยู่คนละภาคเรียน กรุณาเลือกแบบประเมินของภาคเรียนที่ต้องการแก้ไข".into(),
+        ));
+    }
+    // Serialize root edits and copies across academic years. Evaluation writes
+    // take this row lock in share mode when the observation uses the root.
+    DbSession::new(&mut *tx)
+        .query(
+            "supervision.templates.lock_catalog_template",
+            "SELECT id FROM supervision_templates WHERE id = $1 FOR UPDATE",
+        )
+        .bind(scope.root_id)
+        .fetch_one()
+        .await?;
+    if term_id.is_none() {
+        let assigned: bool = DbSession::new(&mut *tx)
+            .scalar(
+                "supervision.templates.is_assigned",
+                r#"SELECT EXISTS (SELECT 1 FROM supervision_cycles WHERE template_id = $1)
+                      OR EXISTS (SELECT 1 FROM supervision_observations WHERE template_id = $1)
+                      OR EXISTS (SELECT 1 FROM supervision_templates WHERE source_template_id = $1)"#,
+            )
+            .bind(scope.root_id)
+            .fetch_one()
+            .await?;
+        if assigned {
+            return Err(AppError::Conflict(
+                "แบบประเมินนี้ถูกใช้งานแล้ว กรุณาเลือกภาคเรียนที่ต้องการแก้ไข".into(),
+            ));
+        }
+    }
+    let revision_id = match term_id {
+        Some(term_id) => term_template_id(&mut tx, scope.root_id, term_id).await?,
+        None => None,
+    };
+    let current_id = revision_id.unwrap_or(scope.root_id);
+    if id != current_id {
+        return Err(AppError::Conflict(
+            "แบบประเมินของภาคเรียนนี้เปลี่ยนแล้ว กรุณาโหลดข้อมูลใหม่".into(),
+        ));
+    }
+    let current = get_template_on_connection(&mut tx, current_id).await?;
     let title = input.title.unwrap_or(current.title);
     let description = input.description.or(current.description);
     let status = input.status.unwrap_or(current.status);
@@ -492,17 +599,22 @@ pub async fn update_template(
             "คะแนนต่ำสุดต้องน้อยกว่าคะแนนสูงสุด".to_string(),
         ));
     }
-
-    let mut tx =
-        school_tenancy::TenantPool::begin_observed(&pool, "supervision.templates.update_template")
-            .await
-            .map_err(|error| {
-                tracing::error!(
-                    "Failed to begin update supervision template transaction: {}",
-                    school_database::error_class(&error)
-                );
-                AppError::InternalServerError("ไม่สามารถเริ่มแก้ไขแบบประเมินนิเทศได้".to_string())
-            })?;
+    if let Some(term_id) = term_id {
+        if revision_id.is_none()
+            || input.sections.is_some()
+            || input.steps.is_some()
+            || rating_min != current.rating_min
+            || rating_max != current.rating_max
+        {
+            require_no_rubric_evidence(&mut tx, scope.root_id, term_id).await?;
+        }
+    }
+    let id = match (term_id, revision_id) {
+        (Some(term_id), None) => {
+            copy_template_for_term(&mut tx, current_id, scope.root_id, term_id).await?
+        }
+        _ => current_id,
+    };
 
     DbSession::new(&mut *tx)
         .query(
@@ -531,27 +643,6 @@ pub async fn update_template(
         })?;
 
     if let Some(sections) = input.sections {
-        // The UPDATE above holds the template lock shared by evaluation submissions.
-        let has_submission_evidence: bool = DbSession::new(&mut tx)
-            .scalar(
-                "supervision.templates.has_submission_evidence",
-                "SELECT EXISTS (
-                    SELECT 1 FROM supervision_observations o
-                    JOIN supervision_evaluators e ON e.observation_id = o.id
-                    WHERE o.template_id = $1 AND
-                        (e.status = 'submitted' OR e.submission_reopened
-                         OR (e.status = 'draft' AND e.submitted_at IS NOT NULL))
-                )",
-            )
-            .bind(id)
-            .fetch_one()
-            .await?;
-        if has_submission_evidence {
-            return Err(AppError::Conflict(
-                "เปลี่ยนหัวข้อในแบบประเมินที่มีการส่งผลประเมินแล้วไม่ได้".into(),
-            ));
-        }
-
         DbSession::new(&mut *tx)
             .query(
                 "supervision.services.templates.update_template",
@@ -589,6 +680,7 @@ pub async fn update_template(
         insert_template_steps(&mut tx, id, &steps).await?;
     }
 
+    let saved = get_template_on_connection(&mut tx, id).await?;
     tx.commit().await.map_err(|error| {
         tracing::error!(
             "Failed to commit update supervision template transaction: {}",
@@ -597,7 +689,7 @@ pub async fn update_template(
         AppError::InternalServerError("ไม่สามารถบันทึกแบบประเมินนิเทศได้".to_string())
     })?;
 
-    get_template(pool, id).await
+    Ok(saved)
 }
 
 fn validate_template_input(

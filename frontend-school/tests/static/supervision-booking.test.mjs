@@ -73,14 +73,16 @@ test('teaching supervision booking uses canonical dated options and an ordered r
 	assert.doesNotMatch(page, /bookingOpensAt|bookingClosesAt|cycle.startsAt|cycle.endsAt/);
 });
 
-test('teaching supervision booking relies on required route context while management remains year-wide', async () => {
+test('supervision booking and template editing require a term while other workflows support year scope', async () => {
 	const root = 'frontend-school/src/routes/(app)/staff/academic/supervision';
 	const routePage = await readRepoFile(`${root}/mine/+page.svelte`);
 	const routeLoader = await readRepoFile(`${root}/mine/+page.ts`);
 	assert.match(routeLoader, /academicContext:\s*'term_required'/);
 	assert.match(routePage, /<SupervisionWorkspace section="mine"/);
 	assert.doesNotMatch(routePage, /AcademicPrerequisiteNotice|bookingTermPrerequisite/);
-	for (const child of ['evaluate', 'requests', 'cycles', 'templates', 'overview', '[id]']) {
+	const templateLoader = await readRepoFile(`${root}/templates/+page.ts`);
+	assert.match(templateLoader, /academicContext:\s*'term_required'/);
+	for (const child of ['evaluate', 'requests', 'cycles', 'overview', '[id]']) {
 		const loader = await readRepoFile(`${root}/${child}/+page.ts`);
 		assert.match(loader, /academicContext:\s*'term_optional'/, child);
 	}

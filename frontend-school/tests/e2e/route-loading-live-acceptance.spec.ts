@@ -55,7 +55,8 @@ const staffRoutes: Representative[] = [
 	{
 		route: 'staff/academic/supervision/templates',
 		apiPath: '/api/supervision/templates/summaries',
-		ready: 'supervision-templates-ready'
+		ready: 'supervision-templates-ready',
+		context: 'term'
 	},
 	{ route: 'staff/manage', apiPath: '/api/staff', ready: 'staff-directory' },
 	{ route: 'staff/students', apiPath: '/api/students', ready: 'student-list', context: 'year' },

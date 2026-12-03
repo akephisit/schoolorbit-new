@@ -94,6 +94,16 @@ pub struct TermPreparationContext {
     pub target_status: String,
 }
 
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct SupervisionPreparationRubric {
+    pub root_id: Uuid,
+    pub source_id: Uuid,
+    pub source_updated_at: chrono::DateTime<chrono::Utc>,
+    pub target_id: Option<Uuid>,
+    pub target_updated_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub target_has_grading_evidence: bool,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[cfg_attr(feature = "api-docs", derive(ToSchema))]
 #[serde(rename_all = "camelCase")]

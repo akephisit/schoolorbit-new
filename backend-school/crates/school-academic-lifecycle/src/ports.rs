@@ -34,8 +34,8 @@ pub trait PreparationAdmission: Send + Sync {
 use async_trait::async_trait;
 use chrono::NaiveDate;
 use school_academic_core::ports::{
-    PendingTermWork, TermPreparationContext, TermPreparationMappingKind,
-    TermPreparationModuleOutcome,
+    PendingTermWork, SupervisionPreparationRubric, TermPreparationContext,
+    TermPreparationMappingKind, TermPreparationModuleOutcome,
 };
 use school_errors::AppError;
 use sqlx::{Postgres, Transaction};
@@ -109,4 +109,11 @@ pub trait ExternalLifecyclePort: Send + Sync {
         entity_mappings: &HashMap<(TermPreparationMappingKind, Uuid), Uuid>,
         date_mappings: &HashMap<NaiveDate, NaiveDate>,
     ) -> Result<TermPreparationModuleOutcome, AppError>;
+
+    async fn inspect_supervision_preparation_rubrics(
+        &self,
+        transaction: &mut Transaction<'_, Postgres>,
+        source_term_id: Uuid,
+        target_term_id: Uuid,
+    ) -> Result<Vec<SupervisionPreparationRubric>, AppError>;
 }

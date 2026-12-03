@@ -89,6 +89,12 @@ export type ListSupervisionCalendarParams = NonNullable<
 type ListSupervisionCyclesQuery = NonNullable<
 	operations['listSupervisionCycles']['parameters']['query']
 >;
+type ListSupervisionTemplateSummariesQuery = NonNullable<
+	operations['listSupervisionTemplateSummaries']['parameters']['query']
+>;
+type UpdateSupervisionTemplateQuery = NonNullable<
+	operations['updateSupervisionTemplate']['parameters']['query']
+>;
 type ObservationId = operations['getSupervisionObservation']['parameters']['path']['id'];
 type TemplateId = operations['getSupervisionTemplate']['parameters']['path']['id'];
 type CycleId = operations['getSupervisionCycleProgress']['parameters']['path']['id'];
@@ -197,11 +203,12 @@ export async function listSupervisionTemplates(
 }
 
 export async function listSupervisionTemplateSummaries(
-	options: ApiRequestOptions = {}
+	options: Omit<ApiRequestOptions, 'query'> = {},
+	query?: ListSupervisionTemplateSummariesQuery
 ): Promise<SupervisionTemplateSummary[]> {
 	const response = await apiClient.get<Schemas['ItemsData_SupervisionTemplateSummary']>(
 		'/api/supervision/templates/summaries',
-		options
+		{ ...options, query }
 	);
 	return requireApiData(response, 'ไม่สามารถโหลดแบบประเมินนิเทศได้').items;
 }
@@ -236,9 +243,12 @@ export function createSupervisionTemplate(
 
 export function updateSupervisionTemplate(
 	id: TemplateId,
-	payload: UpdateSupervisionTemplateRequest
+	payload: UpdateSupervisionTemplateRequest,
+	query?: UpdateSupervisionTemplateQuery
 ): Promise<ApiResponse<SupervisionTemplate>> {
-	return apiClient.patch<SupervisionTemplate>(`/api/supervision/templates/${id}`, payload);
+	return apiClient.patch<SupervisionTemplate>(`/api/supervision/templates/${id}`, payload, {
+		query
+	});
 }
 
 export async function listSupervisionObservations(

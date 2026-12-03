@@ -7,9 +7,11 @@ import type {
 	SupervisionCycleStatus,
 	SupervisionEvaluator,
 	SupervisionEvaluatorAvailability,
+	SupervisionTemplate,
 	ReplaceObservationEvaluatorsRequest,
 	ReturnObservationRequest,
-	UpdateRequestedObservationRequest
+	UpdateRequestedObservationRequest,
+	UpdateSupervisionTemplateRequest
 } from '../../../src/lib/api/supervision';
 import type { AcademicTermOption } from '../../../src/lib/api/academic-context';
 import type { MenuGroup } from '../../../src/lib/api/menu';
@@ -120,6 +122,7 @@ export async function mock(
 		holdAt?: number;
 		term?: boolean | Pick<AcademicTermOption, 'name' | 'sequence' | 'termType'>;
 		additionalTerms?: AcademicTermOption[];
+		forkTemplateId?: string;
 		schoolDays?: AcademicTermOption['schoolDays'];
 		yearName?: string;
 		observationStatus?: SupervisionObservationStatus;
@@ -223,23 +226,29 @@ export async function mock(
 		};
 	}
 	let templateTitle = 'แบบประเมินทดสอบ';
-	const detail = () => ({
+	let scopedTemplate: { termId: string; detail: SupervisionTemplate } | undefined;
+	const templateDates = {
+		createdAt: '2026-09-01T00:00:00Z',
+		updatedAt: '2026-09-01T00:00:00Z'
+	};
+	const detail = (): SupervisionTemplate => ({
 		id: templateId,
 		title: templateTitle,
 		description: 'รายละเอียดแบบประเมิน',
 		status: 'active',
 		ratingMin: 1,
 		ratingMax: 5,
-		createdAt: '2026-09-01T00:00:00Z',
-		updatedAt: '2026-09-01T00:00:00Z',
+		...templateDates,
 		sections: [
 			{
+				...templateDates,
 				id: id(6),
 				templateId,
 				title: 'หมวดกิจกรรม',
 				sortOrder: 1,
 				items: [
 					{
+						...templateDates,
 						id: id(7),
 						sectionId: id(6),
 						label: 'หัวข้อ rubric ที่โหลดเมื่อเปิด',
@@ -556,22 +565,34 @@ export async function mock(
 				return reply(route, { ...cycles()[0], ...route.request().postDataJSON() });
 			if (resource === '/api/supervision/cycles' && method === 'GET')
 				return reply(route, { items: cycles() });
-			if (resource === '/api/supervision/templates/summaries')
+			const termId = url.searchParams.get('academicTermId');
+			if (resource === '/api/supervision/templates/summaries') {
+				const template = scopedTemplate?.termId === termId ? scopedTemplate.detail : detail();
 				return reply(route, {
 					items: [
 						{
-							id: templateId,
-							title: templateTitle,
-							status: 'active',
-							ratingMin: 1,
-							ratingMax: 5,
-							sectionCount: 1,
-							itemCount: 1
+							id: template.id,
+							title: template.title,
+							status: template.status,
+							ratingMin: template.ratingMin,
+							ratingMax: template.ratingMax,
+							sectionCount: template.sections.length,
+							itemCount: template.sections.reduce(
+								(count, section) => count + section.items.length,
+								0
+							)
 						}
 					]
 				});
+			}
 			if (resource === `/api/supervision/templates/${templateId}` && method === 'GET')
 				return reply(route, detail());
+			if (
+				scopedTemplate &&
+				resource === `/api/supervision/templates/${scopedTemplate.detail.id}` &&
+				method === 'GET'
+			)
+				return reply(route, scopedTemplate.detail);
 			if (resource.endsWith('/teacher-status'))
 				return reply(route, {
 					items: [
@@ -595,7 +616,35 @@ export async function mock(
 			}
 			if (resource === `/api/supervision/templates/${templateId}` && method === 'PATCH') {
 				if (options.hold === 'patch') await held.promise;
-				templateTitle = route.request().postDataJSON().title;
+				const payload: UpdateSupervisionTemplateRequest = route.request().postDataJSON();
+				if (options.forkTemplateId && termId) {
+					const forkTemplateId = options.forkTemplateId;
+					scopedTemplate = {
+						termId,
+						detail: {
+							...detail(),
+							id: forkTemplateId,
+							title: payload.title ?? templateTitle,
+							sections: (payload.sections ?? []).map((section, index) => ({
+								...section,
+								...templateDates,
+								id: id(600 + index),
+								templateId: forkTemplateId,
+								sortOrder: index + 1,
+								items: (section.items ?? []).map((item, itemIndex) => ({
+									...item,
+									...templateDates,
+									id: id(700 + index * 100 + itemIndex),
+									sectionId: id(600 + index),
+									sortOrder: itemIndex + 1,
+									required: item.required ?? true
+								}))
+							}))
+						}
+					};
+					return reply(route, scopedTemplate.detail);
+				}
+				templateTitle = payload.title ?? templateTitle;
 				return reply(route, detail());
 			}
 			if (resource.startsWith('/api/supervision/'))

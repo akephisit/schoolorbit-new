@@ -1,4 +1,4 @@
-use crate::ports::{PreparationAdmission, PreparationCommandContext};
+use crate::ports::{ExternalLifecyclePort, PreparationAdmission, PreparationCommandContext};
 use school_authorization::ActorContext;
 use school_database::DbSession;
 use school_errors::AppError;
@@ -184,6 +184,7 @@ pub fn normalize_input(
 }
 
 pub async fn preview(
+    external: &dyn ExternalLifecyclePort,
     pool: &PgPool,
     actor: &ActorContext,
     input: PreviewTermPreparationInput,
@@ -208,7 +209,7 @@ pub async fn preview(
         .execute()
         .await?;
     lifecycle_guard::lock_transition_shared(&mut tx).await?;
-    let state = build_workspace(&mut tx, &normalized).await?;
+    let state = build_workspace(external, &mut tx, &normalized).await?;
     tx.commit().await?;
     Ok(state.workspace)
 }
@@ -434,6 +435,7 @@ async fn module_source_fingerprint(
 }
 
 async fn build_workspace(
+    external: &dyn ExternalLifecyclePort,
     tx: &mut Transaction<'_, Postgres>,
     normalized: &NormalizedPreparationInput,
 ) -> Result<PreviewState, AppError> {
@@ -444,6 +446,7 @@ async fn build_workspace(
     let mut delivery_preview = None;
 
     for module in &normalized.modules {
+        let mut target_rubric_blocked = false;
         let (source_count, target_existing_count, proposed_count, summary) = match module {
             TermPreparationModule::Delivery => {
                 let source = count(
@@ -553,6 +556,44 @@ async fn build_workspace(
                 )
             }
             TermPreparationModule::Supervision => {
+                let rubrics = external
+                    .inspect_supervision_preparation_rubrics(
+                        tx,
+                        context.source_term_id,
+                        context.target_term_id,
+                    )
+                    .await?;
+                let existing_rubrics = rubrics
+                    .iter()
+                    .filter(|rubric| rubric.target_id.is_some())
+                    .count();
+                let graded_rubrics = rubrics
+                    .iter()
+                    .filter(|rubric| rubric.target_has_grading_evidence)
+                    .count();
+                if existing_rubrics > 0 {
+                    findings.push(LifecycleFinding {
+                        code: "supervision.target_rubric_retained".into(),
+                        severity: LifecycleSeverity::Warning,
+                        count: existing_rubrics,
+                        message: "รอบนิเทศใหม่จะใช้แบบประเมินที่ตั้งไว้แล้วในภาคเรียนเป้าหมาย".into(),
+                        resolution_url: None,
+                    });
+                }
+                if graded_rubrics > 0 {
+                    target_rubric_blocked = true;
+                    findings.push(LifecycleFinding {
+                        code: "supervision.target_rubric_has_grading_evidence".into(),
+                        severity: LifecycleSeverity::Blocking,
+                        count: graded_rubrics,
+                        message: "คัดลอกแบบประเมินไม่ได้ เพราะภาคเรียนเป้าหมายมีผลประเมินที่ต้องเก็บไว้".into(),
+                        resolution_url: None,
+                    });
+                }
+                let cycle_fingerprint =
+                    module_source_fingerprint(tx, context.source_term_id, *module).await?;
+                source_fingerprints
+                    .push((*module, super::checksum(&(cycle_fingerprint, rubrics))?));
                 let source = count(
                     tx,
                     "SELECT count(*) FROM supervision_cycles WHERE academic_term_id=$1",
@@ -581,14 +622,19 @@ async fn build_workspace(
             source_count,
             target_existing_count,
             proposed_count,
-            status: if target_existing_count > 0 && *module != TermPreparationModule::Delivery {
+            status: if target_rubric_blocked
+                || (target_existing_count > 0 && *module != TermPreparationModule::Delivery)
+            {
                 LifecycleSeverity::Blocking
             } else {
                 LifecycleSeverity::Ready
             },
             summary,
         });
-        if *module != TermPreparationModule::Delivery {
+        if !matches!(
+            module,
+            TermPreparationModule::Delivery | TermPreparationModule::Supervision
+        ) {
             source_fingerprints.push((
                 *module,
                 module_source_fingerprint(tx, context.source_term_id, *module).await?,
@@ -1370,7 +1416,7 @@ async fn apply_accepted(
     {
         return Ok((tx, replay, false));
     }
-    let state = build_workspace(&mut tx, &normalized).await?;
+    let state = build_workspace(external, &mut tx, &normalized).await?;
     if state.workspace.source_checksum != input.source_checksum {
         return Err(AppError::Conflict(
             "ข้อมูลต้นทางหรือการจับคู่เปลี่ยนแล้ว กรุณาตรวจตัวอย่างใหม่".into(),

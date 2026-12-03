@@ -285,10 +285,16 @@ pub async fn request_observation(
         &[],
     )
     .await?;
+    let template_id = super::template_scope::effective_template_id(
+        &mut tx,
+        cycle.template_id,
+        input.academic_term_id,
+    )
+    .await?;
     let observation_id:Uuid=DbSession::new(&mut tx).scalar("supervision.observations.request_observation",
         "INSERT INTO supervision_observations(cycle_id,academic_year_id,academic_term_id,observed_user_id,requested_by,template_id)
          VALUES($1,$2,$3,$4,$4,$5) RETURNING id")
-        .bind(cycle.id).bind(cycle.academic_year_id).bind(input.academic_term_id).bind(actor_user_id).bind(cycle.template_id)
+        .bind(cycle.id).bind(cycle.academic_year_id).bind(input.academic_term_id).bind(actor_user_id).bind(template_id)
         .fetch_one().await?;
     periods::replace(
         &mut tx,
@@ -537,6 +543,25 @@ pub async fn update_observation(
     }
     if let Some(template_id) = input.template_id {
         require_no_evaluator_submission_evidence(&mut tx, current.id).await?;
+        let template_id = super::template_scope::effective_template_id(
+            &mut tx,
+            template_id,
+            current.academic_term_id,
+        )
+        .await?;
+        let has_responses: bool = DbSession::new(&mut tx)
+            .scalar(
+                "supervision.observations.has_saved_rubric_answers",
+                "SELECT EXISTS (SELECT 1 FROM supervision_evaluator_responses WHERE observation_id = $1)",
+            )
+            .bind(observation_id)
+            .fetch_one()
+            .await?;
+        if has_responses && template_id != current.template_id {
+            return Err(AppError::Conflict(
+                "เปลี่ยนแบบประเมินของรายการที่มีการบันทึกผลประเมินแล้วไม่ได้".into(),
+            ));
+        }
         DbSession::new(&mut tx)
             .query(
                 "supervision.observations.update_template",

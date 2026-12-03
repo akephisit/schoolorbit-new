@@ -16,7 +16,7 @@ async function sourceFiles(directory) {
 	const entries = await readdir(path.join(projectRoot, directory), { withFileTypes: true });
 	const files = [];
 	for (const entry of entries) {
-		const relativePath = path.join(directory, entry.name);
+		const relativePath = path.posix.join(directory, entry.name);
 		if (entry.isDirectory()) {
 			if (relativePath === 'src/lib/api/generated') continue;
 			files.push(...(await sourceFiles(relativePath)));
@@ -534,8 +534,7 @@ test('application route metadata uses only supported academic context requiremen
 		const declaredRequirement = source.match(/academicContext:\s*['"]([^'"]+)['"]/u)?.[1];
 		if (!declaredRequirement) continue;
 
-		const normalizedFile = file.split(path.sep).join('/');
-		routeModules[`/src/routes/${normalizedFile.slice('src/routes/'.length)}`] = {
+		routeModules[`/${file}`] = {
 			_meta: { academicContext: declaredRequirement }
 		};
 	}
@@ -544,15 +543,8 @@ test('application route metadata uses only supported academic context requiremen
 	const resolveRequirement = createAcademicContextRouteResolver(routeModules);
 	assert.equal(resolveRequirement('/(app)/staff/academic/supervision'), 'term_optional');
 	assert.equal(resolveRequirement('/(app)/staff/academic/supervision/mine'), 'term_required');
-	for (const child of [
-		'calendar',
-		'evaluate',
-		'requests',
-		'cycles',
-		'templates',
-		'overview',
-		'[id]'
-	]) {
+	assert.equal(resolveRequirement('/(app)/staff/academic/supervision/templates'), 'term_required');
+	for (const child of ['calendar', 'evaluate', 'requests', 'cycles', 'overview', '[id]']) {
 		assert.equal(
 			resolveRequirement(`/(app)/staff/academic/supervision/${child}`),
 			'term_optional',
@@ -705,7 +697,7 @@ test('existing staff academic consumers declare their exact context requirement'
 		['staff/academic/supervision/evaluate', 'term_optional'],
 		['staff/academic/supervision/requests', 'term_optional'],
 		['staff/academic/supervision/cycles', 'term_optional'],
-		['staff/academic/supervision/templates', 'term_optional'],
+		['staff/academic/supervision/templates', 'term_required'],
 		['staff/academic/supervision/overview', 'term_optional'],
 		['staff/academic/supervision/[id]', 'term_optional'],
 		['staff/academic/admission', 'year_required'],

@@ -252,12 +252,19 @@
 	const academicTermId = $derived(
 		routeData ? routeData.academicTermId : $academicContext.selected.academicTermId
 	);
+	const hasTemplateContext = $derived(Boolean(academicYearId && academicTermId));
 	const academicContextOptions = $derived($academicContext.options);
-	const calendarAcademicLabel = $derived.by(() => {
-		const year = academicContextOptions?.years.find((item) => item.id === academicYearId);
-		const term = academicContextOptions?.terms.find(
+	const selectedAcademicYear = $derived(
+		academicContextOptions?.years.find((item) => item.id === academicYearId)
+	);
+	const selectedAcademicTerm = $derived(
+		academicContextOptions?.terms.find(
 			(item) => item.id === academicTermId && item.academicYearId === academicYearId
-		);
+		)
+	);
+	const calendarAcademicLabel = $derived.by(() => {
+		const year = selectedAcademicYear;
+		const term = selectedAcademicTerm;
 		if (!year) return term?.name ?? '';
 		const standardYearLabel = `ปีการศึกษา ${year.year}`;
 		const yearName = year.name.trim();
@@ -358,6 +365,17 @@
 	);
 	const canRequest = $derived($can.has(PERMISSIONS.SUPERVISION_REQUEST_OWN));
 	const canManageSchool = $derived($can.has(PERMISSIONS.SUPERVISION_MANAGE_SCHOOL));
+	const canManageTemplates = $derived(
+		Boolean(
+			canManageSchool &&
+			selectedAcademicYear &&
+			selectedAcademicYear.status !== 'closed' &&
+			selectedAcademicYear.status !== 'archived' &&
+			selectedAcademicTerm &&
+			selectedAcademicTerm.status !== 'closed' &&
+			selectedAcademicTerm.status !== 'cancelled'
+		)
+	);
 	const canManageRequests = $derived(
 		$can.hasAny(
 			PERMISSIONS.SUPERVISION_MANAGE_SCHOOL,
@@ -752,17 +770,26 @@
 	async function retryManagementTemplates() {
 		if (['mine', 'requests', 'evaluate'].includes(section) && !canReadObservations) return;
 		if (section !== 'cycles' && section !== 'templates' && !routeData.templates) return;
+		if (section === 'templates' && !hasTemplateContext) return;
+		const term = section === 'templates' || section === 'cycles' ? academicTermId : null;
+		const query = term
+			? { academicTermId: term }
+			: section === 'cycles'
+				? { catalogOnly: true }
+				: undefined;
 		const key = currentManagementContext();
 		const { revision, signal } = managementTemplatesRequest.begin();
 		templatesLoading = true;
 		templatesError = '';
 		try {
-			const items = await listSupervisionTemplateSummaries({ signal });
+			const items = await listSupervisionTemplateSummaries({ signal }, query);
 			if (!managementTemplatesRequest.isCurrent(revision) || key !== currentManagementContext())
 				return;
 			templateSummaries = items;
 			templatesLoaded = true;
-			cycleForm.templateId ||= items[0]?.id ?? '';
+			if (!items.some((item) => item.id === cycleForm.templateId)) {
+				cycleForm.templateId = items[0]?.id ?? '';
+			}
 		} catch (error) {
 			if (!isAbortError(error) && managementTemplatesRequest.isCurrent(revision))
 				templatesError = error instanceof Error ? error.message : 'โหลดแบบประเมินไม่สำเร็จ';
@@ -1045,7 +1072,8 @@
 		overviewCycleId ||= cycle.id;
 	}
 
-	function replaceTemplate(template: SupervisionTemplate) {
+	function replaceTemplate(template: SupervisionTemplate, editedId: string) {
+		const matchesTemplate = ({ id }: { id: string }) => id === editedId || id === template.id;
 		if (routeData) {
 			managementTemplatesRequest.abort();
 			templatesLoading = false;
@@ -1059,13 +1087,16 @@
 				sectionCount: template.sections.length,
 				itemCount: templateItemCount(template)
 			};
-			templateSummaries = templateSummaries.some((item) => item.id === template.id)
-				? templateSummaries.map((item) => (item.id === template.id ? summary : item))
-				: [summary, ...templateSummaries];
+			const index = templateSummaries.findIndex(matchesTemplate);
+			templateSummaries =
+				index >= 0
+					? templateSummaries.flatMap((item, position) => {
+							if (position === index) return [summary];
+							return matchesTemplate(item) ? [] : [item];
+						})
+					: [summary, ...templateSummaries];
 		}
-		templates = templates.some((item) => item.id === template.id)
-			? templates.map((item) => (item.id === template.id ? template : item))
-			: [template, ...templates];
+		templates = [template, ...templates.filter((item) => !matchesTemplate(item))];
 		cycleForm.templateId ||= template.id;
 	}
 
@@ -1473,7 +1504,7 @@
 	}
 
 	function openCreateTemplateDialog() {
-		if (!canManageSchool) return;
+		if (!canManageTemplates || !templatesLoaded) return;
 		templateWorkflowRevision += 1;
 		templateDetailRequest.abort();
 		templateDetailLoading = false;
@@ -1484,7 +1515,7 @@
 	}
 
 	function openEditTemplateDialog(template: SupervisionTemplate | SupervisionTemplateSummary) {
-		if (!canManageSchool) return;
+		if (!canManageTemplates || !templatesLoaded) return;
 		templateWorkflowRevision += 1;
 		resetTemplateForm();
 		editingTemplateId = template.id;
@@ -1697,8 +1728,11 @@
 	}
 
 	async function createTemplate() {
+		const selectedTermId = selectedAcademicTerm?.id;
 		if (
-			!canManageSchool ||
+			!canManageTemplates ||
+			!selectedTermId ||
+			!templatesLoaded ||
 			savingTemplate ||
 			!templateDetailLoaded ||
 			templateDetailLoading ||
@@ -1715,7 +1749,9 @@
 		try {
 			const payload = templatePayload();
 			const response = submittedTemplateId
-				? await updateSupervisionTemplate(submittedTemplateId, payload)
+				? await updateSupervisionTemplate(submittedTemplateId, payload, {
+						academicTermId: selectedTermId
+					})
 				: await createSupervisionTemplate({
 						...payload,
 						steps: [
@@ -1732,7 +1768,7 @@
 			if (!ownsMutation()) return;
 			if (!response.success) throw new Error(response.error || 'บันทึกแบบประเมินไม่สำเร็จ');
 			if (response.data) {
-				replaceTemplate(response.data);
+				replaceTemplate(response.data, submittedTemplateId);
 			} else {
 				await retryManagementTemplates();
 			}
@@ -1958,7 +1994,7 @@
 			<Plus class="size-4" aria-hidden="true" />สร้างรอบนิเทศ
 		</Button>
 	{:else if section === 'templates'}
-		<Button onclick={openCreateTemplateDialog}>
+		<Button disabled={!templatesLoaded} onclick={openCreateTemplateDialog}>
 			<Plus class="size-4" aria-hidden="true" />สร้างแบบประเมิน
 		</Button>
 	{/if}
@@ -1970,7 +2006,8 @@
 	class="pt-4 md:pt-(--school-page-padding)"
 	contentClass="flex flex-col gap-5 [&>*]:mt-0"
 	actions={(section === 'mine' && canRequest) ||
-	((section === 'cycles' || section === 'templates') && canManageSchool)
+	(section === 'cycles' && canManageSchool) ||
+	(section === 'templates' && canManageTemplates)
 		? headerActions
 		: undefined}
 >
@@ -2751,6 +2788,11 @@
 				</Card.Content>
 			</Card.Root>
 		</div>
+	{:else if section === 'templates' && (!hasTemplateContext || (academicContextOptions && !selectedAcademicTerm))}
+		<PageState
+			title="เลือกภาคเรียนก่อน"
+			description="ใช้ตัวเลือกปีการศึกษาและภาคเรียนบนแถบด้านบน"
+		/>
 	{:else if section === 'templates'}
 		<div class="space-y-4">
 			<Card.Root class="gap-0 py-0">
@@ -2827,7 +2869,7 @@
 																<Eye class="mr-2 h-4 w-4" />
 																ดูตัวอย่าง
 															</Button>
-															{#if canManageSchool}
+															{#if canManageTemplates}
 																<Button
 																	size="sm"
 																	variant="outline"
@@ -3387,7 +3429,11 @@
 				>{editingTemplateId ? 'แก้ไขแบบประเมินนิเทศ' : 'สร้างแบบประเมินนิเทศ'}</Dialog.Title
 			>
 			<Dialog.Description>
-				กำหนดช่วงคะแนนและเพิ่มหัวข้อที่ผู้นิเทศต้องตอบในแต่ละหมวด
+				{#if editingTemplateId}
+					การแก้ไขมีผลเฉพาะ{calendarAcademicLabel || 'ภาคเรียนที่เลือก'}
+				{:else}
+					แบบประเมินใหม่จะอยู่ในรายการของโรงเรียนสำหรับเลือกใช้ในรอบนิเทศ
+				{/if}
 			</Dialog.Description>
 		</Dialog.Header>
 		<form
@@ -3679,8 +3725,11 @@
 				>
 				<LoadingButton
 					type="submit"
-					disabled={routeData &&
-						(!templateDetailLoaded || templateDetailLoading || !!templateDetailError)}
+					disabled={!canManageTemplates ||
+						!templatesLoaded ||
+						!templateDetailLoaded ||
+						templateDetailLoading ||
+						!!templateDetailError}
 					loading={savingTemplate}
 					loadingLabel={editingTemplateId ? 'กำลังบันทึก...' : 'กำลังสร้าง...'}
 				>
@@ -3833,7 +3882,7 @@
 
 		<Dialog.Footer class={dialogFooterClass}>
 			<Button variant="outline" onclick={() => setTemplatePreviewDialogOpen(false)}>ปิด</Button>
-			{#if previewTemplate && canManageSchool}
+			{#if previewTemplate && canManageTemplates}
 				<Button
 					onclick={() => {
 						const template = previewTemplate;

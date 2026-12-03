@@ -31,9 +31,10 @@ use school_supervision::models::{
     SupervisionBookingOptionsQuery, SupervisionCalendarQuery, SupervisionCycle,
     SupervisionCycleQuery, SupervisionObservation, SupervisionObservationFilter,
     SupervisionObservationStatus, SupervisionObservationTimetableQuery,
-    SupervisionTeacherStatusRow, SupervisionTemplate, SupervisionTemplateSummary,
-    UpdateRequestedObservationRequest, UpdateSupervisionCycleRequest,
-    UpdateSupervisionObservationRequest, UpdateSupervisionTemplateRequest,
+    SupervisionTeacherStatusRow, SupervisionTemplate, SupervisionTemplateQuery,
+    SupervisionTemplateSummary, SupervisionTemplateSummaryQuery, UpdateRequestedObservationRequest,
+    UpdateSupervisionCycleRequest, UpdateSupervisionObservationRequest,
+    UpdateSupervisionTemplateRequest,
 };
 #[cfg(feature = "api-docs")]
 use school_supervision::models::{
@@ -344,19 +345,23 @@ pub async fn list_templates(
     path = "/api/supervision/templates/summaries",
     operation_id = "listSupervisionTemplateSummaries",
     tag = "supervision",
+    params(SupervisionTemplateSummaryQuery),
     responses(
         (status = 200, description = "Template summaries without rubric contents", body = ApiResponse<ItemsData<SupervisionTemplateSummary>>),
+        (status = 400, description = "Invalid template query", body = ApiErrorResponse),
         (status = 401, description = "Authentication required", body = ApiErrorResponse),
-        (status = 403, description = "Supervision access denied", body = ApiErrorResponse)
+        (status = 403, description = "Supervision access denied", body = ApiErrorResponse),
+        (status = 404, description = "Academic term not found", body = ApiErrorResponse)
     )
 ))]
 pub async fn list_template_summaries(
     State(state): State<SupervisionHttpState>,
     Extension(session): Extension<AuthenticatedSession>,
+    Query(query): Query<SupervisionTemplateSummaryQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     let context = actor_tenant_context_from_session(&state.auth_runtime, &session).await?;
     supervision_access_policy::require_supervision_access(&context.actor)?;
-    let items = services::list_template_summaries(&context.tenant.pool).await?;
+    let items = services::list_template_summaries_with_query(&context.tenant.pool, query).await?;
     Ok(
         Json(ApiResponse::ok(ItemsData::<SupervisionTemplateSummary> {
             items,
@@ -423,27 +428,34 @@ pub async fn get_template(
     path = "/api/supervision/templates/{id}",
     operation_id = "updateSupervisionTemplate",
     tag = "supervision",
-    params(("id" = Uuid, Path, description = "Supervision template ID")),
+    params(("id" = Uuid, Path, description = "Supervision template ID"), SupervisionTemplateQuery),
     request_body = UpdateSupervisionTemplateRequest,
     responses(
         (status = 200, description = "Supervision template updated", body = ApiResponse<SupervisionTemplate>),
         (status = 400, description = "Invalid supervision template", body = ApiErrorResponse),
         (status = 401, description = "Authentication required", body = ApiErrorResponse),
         (status = 403, description = "Supervision management denied", body = ApiErrorResponse),
-        (status = 404, description = "Supervision template not found", body = ApiErrorResponse),
-        (status = 409, description = "Template rubric already has submission evidence", body = ApiErrorResponse)
+        (status = 404, description = "Supervision template or academic term not found", body = ApiErrorResponse),
+        (status = 409, description = "Academic context is closed or the selected rubric cannot be changed", body = ApiErrorResponse)
     )
 ))]
 pub async fn update_template(
     State(state): State<SupervisionHttpState>,
     Extension(session): Extension<AuthenticatedSession>,
     Path(id): Path<Uuid>,
+    Query(query): Query<SupervisionTemplateQuery>,
     Json(payload): Json<UpdateSupervisionTemplateRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     let context = actor_tenant_context_from_session(&state.auth_runtime, &session).await?;
     supervision_access_policy::require_manage_school(&context.actor)?;
 
-    let template = services::update_template(&context.tenant.pool, id, payload).await?;
+    let template = services::update_template_for_term(
+        &context.tenant.pool,
+        id,
+        query.academic_term_id,
+        payload,
+    )
+    .await?;
 
     Ok(Json(ApiResponse::ok(template)).into_response())
 }
