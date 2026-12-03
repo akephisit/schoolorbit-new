@@ -1173,7 +1173,11 @@ async fn preparation_teacher_options_use_canonical_current_names_and_only_active
 }
 
 #[tokio::test]
-async fn supervision_preparation_copies_fresh_draft_configuration_without_any_date_mapping() {
+async fn supervision_preparation_copies_draft_rubric_and_rebinds_a_booking_committed_while_waiting()
+{
+    use school_academic_core::services::lifecycle_guard::{
+        lock_transition_shared, TRANSITION_KEY, TRANSITION_NAMESPACE,
+    };
     use school_supervision::{
         models::{
             CreateSupervisionTemplateItemRequest, CreateSupervisionTemplateRequest,
@@ -1277,20 +1281,102 @@ async fn supervision_preparation_copies_fresh_draft_configuration_without_any_da
     let workspace = preview(&pool, &actor, input.clone()).await.unwrap();
     assert!(workspace.can_apply, "{:?}", workspace.findings);
     assert!(workspace.date_requirements.is_empty());
-    let outcome = apply(
-        &pool,
-        &actor,
-        ApplyTermPreparationInput {
+
+    let schema: String = sqlx::query_scalar("SELECT current_schema()::text")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let application_name = format!("supervision-preparation-{}", Uuid::new_v4().simple());
+    let apply_options = pool
+        .connect_options()
+        .as_ref()
+        .clone()
+        .application_name(&application_name)
+        .options([("search_path", format!("{schema},public"))]);
+    let apply_pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(apply_options)
+        .await
+        .unwrap();
+    let apply_schema: String = sqlx::query_scalar("SELECT current_schema()::text")
+        .fetch_one(&apply_pool)
+        .await
+        .unwrap();
+    assert_eq!(apply_schema, schema);
+
+    let mut booking = pool.begin().await.unwrap();
+    lock_transition_shared(&mut booking).await.unwrap();
+    let preparation = tokio::spawn({
+        let actor = actor.clone();
+        let request = ApplyTermPreparationInput {
             request_id: Uuid::new_v4(),
             source_checksum: workspace.source_checksum,
             source_term_id,
             target_term_id,
             modules: input.modules,
             mappings: input.mappings,
-        },
+        };
+        async move { apply(&apply_pool, &actor, request).await }
+    });
+    // Insert only after preparation waits on the booking transaction. A
+    // serializable snapshot taken before the lock grant would miss this row.
+    tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        loop {
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS (
+                    SELECT 1 FROM pg_locks locks JOIN pg_stat_activity activity ON activity.pid=locks.pid
+                    WHERE locks.locktype='advisory' AND locks.mode='ExclusiveLock' AND NOT locks.granted
+                      AND locks.database=(SELECT oid FROM pg_database WHERE datname=current_database())
+                      AND locks.objsubid=2 AND locks.classid=$1::int::oid AND locks.objid=$2::int::oid
+                      AND activity.application_name=$3
+                )",
+            )
+            .bind(TRANSITION_NAMESPACE)
+            .bind(TRANSITION_KEY)
+            .bind(&application_name)
+            .fetch_one(&mut *booking)
+            .await
+            .unwrap();
+            if waiting {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("term preparation should wait on the shared transition lock");
+    let (booking_id, period_id): (Uuid, Uuid) = sqlx::query_as(
+        r#"
+        WITH year_cycle AS (
+            INSERT INTO supervision_cycles(academic_year_id,title,template_id,status)
+            SELECT academic_year_id,'Year cycle',$2,'open' FROM academic_terms WHERE id=$1
+            RETURNING id,academic_year_id
+        ), observation AS (
+            INSERT INTO supervision_observations
+                (cycle_id,academic_year_id,academic_term_id,observed_user_id,template_id)
+            SELECT id,academic_year_id,$1,$3,$2 FROM year_cycle
+            RETURNING id,academic_year_id
+        ), period AS (
+            INSERT INTO supervision_observation_periods
+                (observation_id,position,academic_year_id,academic_term_id,observed_at,manual_period_label,lesson_snapshot)
+            SELECT id,1,academic_year_id,$1,'2026-12-14T03:00:00Z','Saved booking period','{}'
+            FROM observation RETURNING observation_id,id
+        )
+        SELECT observation_id,id FROM period
+        "#,
     )
+    .bind(target_term_id)
+    .bind(catalog.id)
+    .bind(mapped_staff)
+    .fetch_one(&mut *booking)
     .await
     .unwrap();
+    booking.commit().await.unwrap();
+    let outcome = tokio::time::timeout(std::time::Duration::from_secs(15), preparation)
+        .await
+        .expect("term preparation should continue after the booking commits")
+        .unwrap()
+        .unwrap();
     assert_eq!(outcome.modules[0].created_count, 1);
     let target_cycle = outcome.modules[0].target_ids[0];
     assert_ne!(target_cycle, source_cycle);
@@ -1311,6 +1397,11 @@ async fn supervision_preparation_copies_fresh_draft_configuration_without_any_da
         .template_id;
     assert_ne!(target_rubric_id, source_rubric.id);
     assert_ne!(target_rubric_id, catalog.id);
+    let rebound = supervision::get_observation(&pool, booking_id)
+        .await
+        .unwrap();
+    assert_eq!(rebound.template_id, target_rubric_id);
+    assert_eq!(rebound.periods[0].id, period_id);
     let target_rubric = supervision::get_template(&pool, target_rubric_id)
         .await
         .unwrap();

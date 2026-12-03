@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use chrono::NaiveDate;
 use serde::Serialize;
-use sqlx::{FromRow, PgPool, Postgres, Transaction};
+use sqlx::{Connection, FromRow, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use super::super::models::{
@@ -1357,15 +1357,25 @@ pub async fn apply(
             .authorization
             .validate_admission(&command.actor)
             .await?;
-        let (tx, result, changed) = apply_accepted(
+        let mut connection = lifecycle_guard::checkout_transition_session(
+            &command.pool_lease,
+            "academic_lifecycle.services.term_preparation.apply",
+        )
+        .await?;
+        let mut tx = connection
+            .begin_with("BEGIN ISOLATION LEVEL SERIALIZABLE")
+            .await?;
+        let (result, changed) = apply_accepted(
             external.as_ref(),
-            &command,
+            &mut tx,
+            &command.actor,
             admission.as_ref(),
             input,
             normalized,
         )
         .await?;
         admission.commit(tx, changed).await?;
+        lifecycle_guard::release_transition_session(connection).await;
         if changed {
             command.authorization.committed(&result);
         }
@@ -1379,44 +1389,22 @@ pub async fn apply(
 
 async fn apply_accepted(
     external: &dyn crate::ports::ExternalLifecyclePort,
-    command: &PreparationCommandContext,
+    tx: &mut Transaction<'_, Postgres>,
+    actor: &ActorContext,
     admission: &dyn PreparationAdmission,
     input: ApplyTermPreparationInput,
     normalized: NormalizedPreparationInput,
-) -> Result<
-    (
-        school_tenancy::ObservedTransaction,
-        TermPreparationOutcome,
-        bool,
-    ),
-    AppError,
-> {
-    let actor = &command.actor;
+) -> Result<(TermPreparationOutcome, bool), AppError> {
     let request_checksum = super::checksum(&(
         actor.user_id,
         input.request_id,
         preparation_request_identity(&normalized),
         &input.source_checksum,
     ))?;
-    let mut tx = school_tenancy::TenantPool::begin_observed(
-        &command.pool_lease,
-        "academic_lifecycle.services.term_preparation.apply",
-    )
-    .await?;
-    DbSession::new(&mut *tx)
-        .query(
-            "academic_lifecycle.services.term_preparation.apply",
-            "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE",
-        )
-        .execute()
-        .await?;
-    lifecycle_guard::lock_transition(&mut tx).await?;
-    if let Some(replay) =
-        replay(&mut tx, input.request_id, actor.user_id, &request_checksum).await?
-    {
-        return Ok((tx, replay, false));
+    if let Some(replay) = replay(tx, input.request_id, actor.user_id, &request_checksum).await? {
+        return Ok((replay, false));
     }
-    let state = build_workspace(external, &mut tx, &normalized).await?;
+    let state = build_workspace(external, tx, &normalized).await?;
     if state.workspace.source_checksum != input.source_checksum {
         return Err(AppError::Conflict(
             "ข้อมูลต้นทางหรือการจับคู่เปลี่ยนแล้ว กรุณาตรวจตัวอย่างใหม่".into(),
@@ -1436,8 +1424,7 @@ async fn apply_accepted(
                     .delivery_preview
                     .as_ref()
                     .ok_or_else(|| AppError::Conflict("ไม่พบตัวอย่าง Delivery ที่พร้อมใช้".into()))?;
-                let result =
-                    offerings::apply_term_preparation(&mut tx, actor.user_id, preview).await?;
+                let result = offerings::apply_term_preparation(tx, actor.user_id, preview).await?;
                 let mut ids = result.offering_ids;
                 ids.extend(result.group_ids);
                 TermPreparationModuleOutcome {
@@ -1448,7 +1435,7 @@ async fn apply_accepted(
             }
             TermPreparationModule::Assessments => {
                 school_academic_assessment::assessment::services::apply_term_preparation(
-                    &mut tx,
+                    tx,
                     actor.user_id,
                     &state.workspace.context,
                     &resolved.entities,
@@ -1457,13 +1444,13 @@ async fn apply_accepted(
             }
             TermPreparationModule::Timetable => {
                 admission
-                    .apply_timetable(&mut tx, &state.workspace.context, &resolved.entities)
+                    .apply_timetable(tx, &state.workspace.context, &resolved.entities)
                     .await?
             }
             TermPreparationModule::Exams => {
                 apply_exams(
                     external,
-                    &mut tx,
+                    tx,
                     actor.user_id,
                     &state.workspace.context,
                     &resolved,
@@ -1473,7 +1460,7 @@ async fn apply_accepted(
             TermPreparationModule::Supervision => {
                 apply_supervision(
                     external,
-                    &mut tx,
+                    tx,
                     actor.user_id,
                     &state.workspace.context,
                     &resolved,
@@ -1484,7 +1471,7 @@ async fn apply_accepted(
         outcomes.push(outcome);
     }
     let run_id = Uuid::now_v7();
-    let created_at: chrono::DateTime<chrono::Utc> = DbSession::new(&mut *tx)
+    let created_at: chrono::DateTime<chrono::Utc> = DbSession::new(&mut **tx)
         .scalar(
             "academic_lifecycle.services.term_preparation.apply",
             r#"INSERT INTO academic_term_preparation_runs(
@@ -1522,7 +1509,7 @@ async fn apply_accepted(
         created_at,
     };
     years_terms::append_audit(
-        &mut tx,
+        tx,
         "academic_term.prepared",
         "academic_term",
         state.workspace.context.target_term_id,
@@ -1532,7 +1519,7 @@ async fn apply_accepted(
         &result,
     )
     .await?;
-    Ok((tx, result, true))
+    Ok((result, true))
 }
 
 async fn replay(

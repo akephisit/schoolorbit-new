@@ -147,19 +147,33 @@ impl CommitPermit {
         &self,
         mut transaction: school_tenancy::ObservedTransaction,
     ) -> Result<(), AppError> {
+        self.before_commit(&mut transaction).await?;
+        transaction.commit().await?;
+        self.phase.store(2, Ordering::Release);
+        Ok(())
+    }
+
+    pub(super) async fn commit_borrowed(
+        &self,
+        mut transaction: sqlx::Transaction<'_, sqlx::Postgres>,
+    ) -> Result<(), AppError> {
+        self.before_commit(&mut transaction).await?;
+        transaction.commit().await?;
+        self.phase.store(2, Ordering::Release);
+        Ok(())
+    }
+
+    async fn before_commit(&self, connection: &mut sqlx::PgConnection) -> Result<(), AppError> {
         if self.capture_content_revision.load(Ordering::Acquire) {
             let cached = self.room.lock()?.workspace.timetable.clone();
             let version =
                 crate::services::timetable_service::refresh_content_revision_on_connection(
-                    &mut transaction,
-                    cached,
+                    connection, cached,
                 )
                 .await?;
             *self.committed_timetable.lock().map_err(|_| stale())? = Some(version);
         }
         self.phase.store(1, Ordering::Release);
-        transaction.commit().await?;
-        self.phase.store(2, Ordering::Release);
         Ok(())
     }
 }

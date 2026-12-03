@@ -26,7 +26,7 @@ pub trait PreparationAdmission: Send + Sync {
     ) -> Result<TermPreparationModuleOutcome, AppError>;
     async fn commit(
         self: Box<Self>,
-        tx: school_tenancy::ObservedTransaction,
+        tx: Transaction<'_, Postgres>,
         changed: bool,
     ) -> Result<(), AppError>;
 }

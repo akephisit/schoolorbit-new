@@ -503,6 +503,10 @@ impl TimetableDeletionGuard {
         } else {
             transaction.commit().await.map_err(AppError::from)
         };
+        self.finish_commit(result, changed)
+    }
+
+    fn finish_commit(&self, result: Result<(), AppError>, changed: bool) -> Result<(), AppError> {
         if changed || result.is_err() {
             self.context
                 .runtime
@@ -587,9 +591,14 @@ impl TimetablePreparationGuard {
     }
     pub async fn commit(
         &self,
-        transaction: school_tenancy::ObservedTransaction,
+        transaction: sqlx::Transaction<'_, sqlx::Postgres>,
         changed: bool,
     ) -> Result<(), AppError> {
-        self.admission.commit(transaction, changed).await
+        let result = if let Some(permit) = &self.admission.permit {
+            permit.commit_borrowed(transaction).await
+        } else {
+            transaction.commit().await.map_err(AppError::from)
+        };
+        self.admission.finish_commit(result, changed)
     }
 }
