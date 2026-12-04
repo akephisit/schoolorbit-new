@@ -77,7 +77,18 @@ function reviewFor(observation: SupervisionObservation): SupervisionObservationR
 			})),
 			{
 				templateItemId: note.id,
-				textResponse: index === 0 ? 'ให้ฝึกใช้คำถามปลายเปิด' : 'ชวนผู้เรียนอธิบายเหตุผล'
+				textResponse:
+					index === 0
+						? [
+								'ให้ฝึกใช้คำถามปลายเปิด',
+								...Array.from(
+									{ length: 28 },
+									() =>
+										'ทดลองใช้คำถามที่เปิดโอกาสให้ผู้เรียนอธิบายวิธีคิดด้วยภาษาของตนเองและยกตัวอย่างก่อนสรุปบทเรียน'
+								),
+								'จบข้อเสนอแนะ'
+							].join('\n\n')
+						: 'ชวนผู้เรียนอธิบายเหตุผล'
 			}
 		]
 	}));
@@ -138,22 +149,22 @@ function reviewFor(observation: SupervisionObservation): SupervisionObservationR
 async function verifyReport(pdfPath: string) {
 	const pdf = await PDFDocument.load(readFileSync(pdfPath));
 	expect(pdf.getPageCount()).toBeGreaterThan(1);
-	const operators = pdf
-		.getPages()
-		.flatMap((page) => {
-			const contents = page.node.Contents();
-			const streams = contents instanceof PDFArray ? contents.asArray() : [contents];
-			expect(page.getWidth()).toBeCloseTo(595.28, 1);
-			expect(page.getHeight()).toBeCloseTo(841.89, 1);
-			return streams.map((entry) => {
+	const operators = pdf.getPages().map((page) => {
+		const contents = page.node.Contents();
+		const streams = contents instanceof PDFArray ? contents.asArray() : [contents];
+		expect(page.getWidth()).toBeCloseTo(595.28, 1);
+		expect(page.getHeight()).toBeCloseTo(841.89, 1);
+		return streams
+			.map((entry) => {
 				if (!entry) throw new Error('Missing downloaded PDF content');
 				const stream = pdf.context.lookup(entry);
 				if (!(stream instanceof PDFRawStream)) throw new Error('Expected a PDF content stream');
 				return Buffer.from(decodePDFRawStream(stream).decode()).toString();
-			});
-		})
-		.join('\n');
-	expect(operators).toMatch(/2\.8 6\.05 m\s+5\.25 8\.55 l\s+10\.25 3\.05 l/);
+			})
+			.join('\n');
+	});
+	const tick = /2\.8 6\.05 m\s+5\.25 8\.55 l\s+10\.25 3\.05 l/gu;
+	expect(operators.join('\n')).toMatch(tick);
 	const text = execFileSync('pdftotext', ['-layout', pdfPath, '-'], { encoding: 'utf8' });
 	const plain = text.replace(/[\s\u200b]/gu, '');
 	for (const label of [
@@ -172,6 +183,7 @@ async function verifyReport(pdfPath: string) {
 		'ผู้นิเทศหนึ่ง',
 		'ผู้นิเทศสอง',
 		'ให้ฝึกใช้คำถามปลายเปิด',
+		'จบข้อเสนอแนะ',
 		'ชวนผู้เรียนอธิบายเหตุผล',
 		'รับทราบและจะปรับบทเรียน',
 		'ลงชื่อ'
@@ -182,6 +194,16 @@ async function verifyReport(pdfPath: string) {
 	const rubricPages = text.split('\f').filter((page) => page.includes('คำถามประเมินรายการ'));
 	expect(rubricPages.length).toBeGreaterThan(1);
 	for (const rubric of rubricPages) expect(rubric).toContain('หัวข้อการประเมิน');
+	for (const [index, sheet] of text.split('\f').slice(0, pdf.getPageCount()).entries()) {
+		const scoreCount = sheet
+			.split('\n')
+			.filter((line) =>
+				/^\s*(?:คำถามประเมินรายการ \d+|อธิบายวิธีแก้สมการ)\s+(?:4\.00|5\.00)\s*$/u.test(line)
+			).length;
+		const qualityMark = sheet.includes('90% ขึ้นไป = ดีมาก') ? 1 : 0;
+		expect(Array.from(operators[index].matchAll(tick))).toHaveLength(scoreCount + qualityMark);
+		if (qualityMark) expect(sheet).toContain('เกณฑ์สรุประดับคุณภาพ');
+	}
 	const fonts = execFileSync('pdffonts', [pdfPath], { encoding: 'utf8' });
 	expect(fonts).toMatch(/THSarabunNew/);
 }
@@ -400,4 +422,62 @@ test('a pending PDF is abandoned when the workspace owner changes', async ({ pag
 	release();
 	await expect(page.getByRole('button', { name: 'กำลังเตรียม PDF…' })).toHaveCount(0);
 	expect(downloads).toBe(0);
+});
+
+test('completed summaries clear old review data and close when their link intent is removed', async ({
+	page
+}) => {
+	const api = await mock(page, { term: true, observationStatus: 'completed' });
+	const detail = `${path(id(30))}&academicTermId=${id(8)}`;
+	const linkedDetail = `${detail}&result=summary&from=mine`;
+	let reads = 0;
+	let releaseDenied = () => {};
+	let releaseRemoved = () => {};
+	const denied = new Promise<void>((resolve) => {
+		releaseDenied = resolve;
+	});
+	const removed = new Promise<void>((resolve) => {
+		releaseRemoved = resolve;
+	});
+	await page.route(`**${reviewPath}`, async (route) => {
+		reads++;
+		if (reads === 2) {
+			await denied;
+			return reply(route, 'หมดสิทธิ์อ่านผลประเมิน', 403);
+		}
+		if (reads === 3) return reply(route, reviewFor({ ...api.observation(), status: 'published' }));
+		if (reads === 4) await removed;
+		await reply(route, reviewFor(api.observation())).catch(() => {
+			/* Browser cancelled the superseded review. */
+		});
+	});
+	await page.goto(linkedDetail);
+	const results = page.getByTestId('supervision-review');
+	const oldComment = results.getByText('รับทราบและจะปรับบทเรียน', { exact: true });
+	await expect(oldComment).toBeVisible();
+	await results.getByRole('button', { name: 'ปิดผลรายข้อ' }).click();
+	await results.getByRole('button', { name: 'ดูข้อมูลสรุป' }).click();
+	await expect.poll(() => reads).toBe(2);
+	await expect(results).toHaveAttribute('aria-busy', 'true');
+	await expect(oldComment).toHaveCount(0);
+	releaseDenied();
+	await expect(results.getByText('หมดสิทธิ์อ่านผลประเมิน')).toBeVisible();
+	await expect(oldComment).toHaveCount(0);
+	await results.getByRole('button', { name: 'โหลดผลอีกครั้ง' }).click();
+	await expect(results.getByText('ไม่สามารถเข้าถึงผลประเมินรายการนี้ได้')).toBeVisible();
+	await expect(oldComment).toHaveCount(0);
+
+	await navigate(page, detail);
+	await navigate(page, linkedDetail);
+	await expect.poll(() => reads).toBe(4);
+	const failed = page.waitForEvent(
+		'requestfailed',
+		(request) => new URL(request.url()).pathname === reviewPath
+	);
+	await navigate(page, detail);
+	await failed;
+	releaseRemoved();
+	await expect(results).toHaveAttribute('aria-busy', 'false');
+	await expect(results.getByRole('button', { name: 'ดูข้อมูลสรุป' })).toBeVisible();
+	await expect(oldComment).toHaveCount(0);
 });

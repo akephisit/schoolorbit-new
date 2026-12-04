@@ -67,10 +67,7 @@
 		downloading = true;
 		error = '';
 		try {
-			const review = await getSupervisionObservationReview(requested.id, {
-				signal,
-				requestFetch: (input, init) => fetch(input, { ...init, cache: 'no-store' })
-			});
+			const review = await getSupervisionObservationReview(requested.id, { signal });
 			if (!isCurrent()) return;
 			if (
 				!matchesReviewTarget(review.observation, requested) ||

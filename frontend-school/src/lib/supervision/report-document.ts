@@ -67,13 +67,24 @@ function checkmark(): TableCell {
 
 type ReviewView = ReturnType<typeof projectSupervisionReview>;
 
+function tableTextRows(text: string): string[] {
+	const lines = text.split('\n');
+	const rows: string[] = [];
+	// Long rubric labels can continue on another row while each score stays with its label.
+	const linesPerRow = 18;
+	for (let start = 0; start < lines.length; start += linesPerRow) {
+		rows.push(lines.slice(start, start + linesPerRow).join('\n'));
+	}
+	return rows;
+}
+
 function rubricTable(view: ReviewView, scale: number[], aggregate: boolean): Content {
 	const scoreColumnCount = scale.length;
 	const ratingWidths = scale.map((score) => Math.max(19, String(score).length * 5 + 3));
-	const feedbackWidth = 98;
+	const resultWidth = 78;
 	const topicWidth =
 		pageTextWidth -
-		feedbackWidth -
+		resultWidth -
 		ratingWidths.reduce((sum, width) => sum + width, 0) -
 		(scoreColumnCount + 2) * scoreColumnPadding -
 		0.55;
@@ -95,7 +106,7 @@ function rubricTable(view: ReviewView, scale: number[], aggregate: boolean): Con
 					]
 				: []),
 			{
-				text: aggregate ? 'คะแนนเฉลี่ย / ข้อเสนอแนะ' : 'คะแนน / ข้อเสนอแนะ',
+				text: aggregate ? 'คะแนนเฉลี่ย' : 'คะแนน',
 				bold: true,
 				alignment: 'center',
 				rowSpan: headerRows
@@ -109,56 +120,42 @@ function rubricTable(view: ReviewView, scale: number[], aggregate: boolean): Con
 			''
 		]);
 	for (const section of view.sections) {
-		body.push([
-			{
-				text: pdfText(
-					[section.title, section.description].filter(Boolean).join('\n'),
-					mergedWidth,
-					bodyFontSize,
-					'bold'
-				),
-				bold: true,
-				fillColor: '#f3f4f6',
-				colSpan: scoreColumnCount + 2
-			},
-			...fill,
-			''
-		]);
-		for (const item of section.items) {
-			const projected = view.items.get(item.localId);
-			const rating = projected?.rating;
-			const heading = [item.label, item.description].filter(Boolean).join('\n');
-			if (item.itemType === 'text') {
-				body.push([
-					{
-						text: pdfText([heading, projected?.text].filter(Boolean).join('\n'), mergedWidth),
-						colSpan: scoreColumnCount + 2
-					},
-					...fill,
-					''
-				]);
-				continue;
-			}
+		const ratingItems = section.items.filter((item) => item.itemType === 'rating');
+		if (!ratingItems.length) continue;
+		const title = pdfText(
+			[section.title, section.description].filter(Boolean).join('\n'),
+			mergedWidth,
+			bodyFontSize,
+			'bold'
+		);
+		for (const text of tableTextRows(title)) {
 			body.push([
-				{ text: pdfText(heading, topicWidth) },
+				{ text, bold: true, fillColor: '#f3f4f6', colSpan: scoreColumnCount + 2 },
+				...fill,
+				''
+			]);
+		}
+		for (const item of ratingItems) {
+			const rating = view.items.get(item.localId)?.rating;
+			const heading = [item.label, item.description].filter(Boolean).join('\n');
+			const [first, ...continuation] = tableTextRows(pdfText(heading, topicWidth));
+			body.push([
+				{ text: first },
 				...scale.map((score) => (rating === score ? checkmark() : '')),
 				{
-					text: [
-						rating == null ? '' : reviewAverageScoreLabel(rating),
-						pdfText(projected?.text, feedbackWidth)
-					]
-						.filter(Boolean)
-						.join('\n'),
-					alignment: projected?.text ? 'left' : 'center'
+					text: rating == null ? '' : reviewAverageScoreLabel(rating),
+					alignment: 'center'
 				}
 			]);
+			for (const text of continuation) body.push([{ text }, ...fill, '']);
 		}
 	}
 	return {
 		table: {
 			headerRows,
 			keepWithHeaderRows: 1,
-			widths: ['*', ...ratingWidths, feedbackWidth],
+			dontBreakRows: true,
+			widths: ['*', ...ratingWidths, resultWidth],
 			body
 		},
 		layout: {
@@ -169,6 +166,32 @@ function rubricTable(view: ReviewView, scale: number[], aggregate: boolean): Con
 			fillColor: (row) => (row < headerRows ? '#e5e7eb' : null)
 		}
 	};
+}
+
+function feedback(view: ReviewView): Content[] {
+	const title = 'ความคิดเห็นและข้อเสนอแนะ';
+	const notes = view.sections.flatMap((section) =>
+		section.items.flatMap((item) => {
+			const text = view.items.get(item.localId)?.text;
+			return text ? [{ label: item.label, description: item.description, text }] : [];
+		})
+	);
+	if (!notes.length) return [];
+	return [
+		sectionHeading(title),
+		...notes.flatMap(({ label, description, text }): Content[] => [
+			...(label !== title
+				? [
+						{
+							text: pdfText(label, pageTextWidth, bodyFontSize, 'bold'),
+							bold: true,
+							headlineLevel: 1
+						}
+					]
+				: []),
+			{ text: pdfText([description, text].filter(Boolean).join('\n')), margin: [0, 0, 0, 3] }
+		])
+	];
 }
 
 function qualityCriteria(qualityLabel: string): Content {
@@ -340,11 +363,18 @@ export function buildSupervisionReport(
 				: []),
 			...views.flatMap(({ title, projection, aggregate }) => [
 				sectionHeading(title),
-				rubricTable(projection, scale, aggregate),
-				scoreSummary(projection)
+				...(projection.summary.ratingItemCount
+					? [rubricTable(projection, scale, aggregate), scoreSummary(projection)]
+					: []),
+				...feedback(projection)
 			]),
-			sectionHeading('เกณฑ์สรุประดับคุณภาพ'),
-			qualityCriteria(views[0].projection.summary.qualityLabel),
+			{
+				unbreakable: true,
+				stack: [
+					sectionHeading('เกณฑ์สรุประดับคุณภาพ'),
+					qualityCriteria(views[0].projection.summary.qualityLabel)
+				]
+			},
 			...(acknowledgement
 				? [
 						sectionHeading('ผลการรับทราบ'),

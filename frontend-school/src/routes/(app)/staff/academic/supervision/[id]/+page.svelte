@@ -101,6 +101,8 @@
 		value: string;
 	};
 
+	type ReviewIntent = 'released' | 'finalized' | 'linked';
+
 	let { data }: { data: PageData } = $props();
 	const academicContext = getAcademicContextStore();
 	const observationWrites = useSupervisionObservationWrites();
@@ -118,7 +120,8 @@
 	let cycleError = $state('');
 	let templateLoading = $state(true);
 	let templateError = $state('');
-	let reviewOpen = $state(false);
+	let reviewIntent = $state<ReviewIntent | null>(null);
+	const reviewOpen = $derived(reviewIntent !== null);
 	let reviewRegion = $state<HTMLDivElement | null>(null);
 	let openedLinkedSummary = false;
 	let evaluatorAvailabilityError = $state('');
@@ -130,6 +133,7 @@
 	onDestroy(() => {
 		mutationLifetime += 1;
 		requestReview.reset();
+		reviewRequest.abort();
 	});
 
 	function captureMutationOwner() {
@@ -335,7 +339,7 @@
 				template = null;
 				review = null;
 				savingAction = null;
-				reviewOpen = false;
+				reviewIntent = null;
 				openedLinkedSummary = false;
 				editLessonOpen = false;
 				editEvaluatorsOpen = false;
@@ -402,16 +406,16 @@
 			observationRequest.abort();
 			cycleRequest.abort();
 			templateRequest.abort();
-			reviewRequest.abort();
 			evaluatorRequest.abort();
 		};
 	});
 
 	$effect(() => {
-		if (!canViewReviewDetails) {
-			reviewOpen = false;
-			review = null;
-		}
+		if (
+			!canViewReviewDetails ||
+			(reviewIntent !== 'released' && !isFinalizedSupervisionStatus(observation?.status))
+		)
+			closeReview();
 		if (!canEditLesson) editLessonOpen = false;
 		if (!canEditEvaluators) {
 			editEvaluatorsOpen = false;
@@ -419,10 +423,6 @@
 		}
 		if (!canReviewPendingRequest) requestReviewOpen = false;
 		if (!canCancelObservation) cancelDialogOpen = false;
-		if (!reviewOpen) {
-			reviewRequest.abort();
-			loadingReview = false;
-		}
 		if (!editEvaluatorsOpen) {
 			evaluatorRequest.abort();
 			loadingEvaluatorAvailability = false;
@@ -431,18 +431,17 @@
 
 	$effect(() => {
 		const linked = page.url.searchParams.get('result') === 'summary';
-		if (!linked) openedLinkedSummary = false;
-		if (
-			!linked ||
-			!observation ||
-			!isFinalizedSupervisionStatus(observation.status) ||
-			!canViewReviewDetails
-		)
+		if (!linked) {
+			openedLinkedSummary = false;
+			if (reviewIntent === 'linked') closeReview();
+			return;
+		}
+		if (!observation || !isFinalizedSupervisionStatus(observation.status) || !canViewReviewDetails)
 			return;
 		untrack(() => {
 			if (openedLinkedSummary) return;
 			openedLinkedSummary = true;
-			openReview();
+			openReview('linked');
 			const ownsNavigation = captureMutationOwner();
 			void tick().then(() => {
 				if (ownsNavigation() && page.url.searchParams.get('result') === 'summary')
@@ -536,13 +535,12 @@
 		if (!updated) {
 			contextEpoch += 1;
 			savingAction = null;
-			reviewRequest.abort();
+			closeReview();
+			openedLinkedSummary = false;
 			cycleRequest.abort();
 			templateRequest.abort();
-			review = null;
 			cycle = null;
 			template = null;
-			loadingReview = false;
 			cycleLoading = false;
 			templateLoading = false;
 		}
@@ -550,9 +548,8 @@
 
 	function replaceObservation(updated: SupervisionObservation) {
 		observationRequest.abort();
-		reviewRequest.abort();
+		closeReview();
 		loading = false;
-		loadingReview = false;
 		applyObservation(updated, false);
 	}
 
@@ -617,11 +614,17 @@
 
 	async function loadReviewDetail() {
 		const requested = observation;
-		if (!requested || !canViewReviewDetails || !reviewOpen) return;
+		const intent = reviewIntent;
+		if (!requested || !canViewReviewDetails || intent === null) return;
 		const ticket = reviewRequest.begin();
 		const ownsRead = captureMutationOwner();
 		const isCurrent = () =>
-			reviewRequest.isCurrent(ticket.revision) && ownsRead() && reviewOpen && canViewReviewDetails;
+			reviewRequest.isCurrent(ticket.revision) &&
+			ownsRead() &&
+			reviewIntent === intent &&
+			(intent !== 'linked' || page.url.searchParams.get('result') === 'summary') &&
+			canViewReviewDetails;
+		review = null;
 		loadingReview = true;
 		reviewError = '';
 		try {
@@ -632,9 +635,10 @@
 			if (
 				!matchesReviewTarget(loadedReview.observation, requested) ||
 				!loadedReview.observation.canReview ||
-				!observationResultsReleased(loadedReview.observation.status)
+				!(intent === 'released'
+					? observationResultsReleased(loadedReview.observation.status)
+					: isFinalizedSupervisionStatus(loadedReview.observation.status))
 			) {
-				review = null;
 				throw new Error('ไม่สามารถเข้าถึงผลประเมินรายการนี้ได้');
 			}
 			review = loadedReview;
@@ -654,9 +658,17 @@
 		}
 	}
 
-	function openReview() {
-		reviewOpen = true;
+	function openReview(intent: ReviewIntent) {
+		reviewIntent = intent;
+		selectedReviewEvaluatorId = 'summary';
 		void loadReviewDetail();
+	}
+
+	function closeReview() {
+		reviewRequest.abort();
+		reviewIntent = null;
+		review = null;
+		loadingReview = false;
 	}
 
 	function openLessonEditor() {
@@ -1050,7 +1062,9 @@
 										<dd class="text-lg font-semibold tabular-nums">
 											{canViewReviewDetails && review
 												? reviewAverageScoreLabel(review.averageRating)
-												: observationAverageScoreLabel(observation)}
+												: loadingReview || reviewError
+													? '—'
+													: observationAverageScoreLabel(observation)}
 										</dd>
 									</div>
 									<div class="space-y-1">
@@ -1073,13 +1087,11 @@
 										{#if canViewReviewDetails && isFinalizedSupervisionStatus(observation.status)}
 											<SupervisionReportActions
 												target={observation}
-												onOpenSummary={reviewOpen ? undefined : openReview}
+												onOpenSummary={reviewOpen ? undefined : () => openReview('finalized')}
 											/>
 										{/if}
 										{#if reviewOpen}
-											<Button variant="outline" onclick={() => (reviewOpen = false)}
-												>ปิดผลรายข้อ</Button
-											>
+											<Button variant="outline" onclick={closeReview}>ปิดผลรายข้อ</Button>
 										{/if}
 									</div>
 								{/if}
@@ -1095,7 +1107,7 @@
 								{:else if !reviewOpen}
 									{#if !isFinalizedSupervisionStatus(observation.status)}<Button
 											variant="outline"
-											onclick={openReview}>ดูผลประเมินรายข้อ</Button
+											onclick={() => openReview('released')}>ดูผลประเมินรายข้อ</Button
 										>{/if}
 								{:else if loadingReview && !review}
 									<div role="status" aria-label="กำลังโหลดผลประเมิน">
@@ -1110,12 +1122,6 @@
 										</Button>
 									</div>
 								{:else if review && reviewOpen}
-									{#if reviewError}<PageState
-											title="อัปเดตผลไม่สำเร็จ"
-											description={reviewError}
-										/><Button variant="outline" onclick={() => void loadReviewDetail()}
-											>โหลดผลอีกครั้ง</Button
-										>{/if}
 									<div class="space-y-4" data-supervision-review-rubric="readonly">
 										<div
 											class="grid gap-3 rounded-md border bg-muted/20 p-3 text-sm sm:grid-cols-2 lg:grid-cols-5"
