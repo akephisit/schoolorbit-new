@@ -1,12 +1,21 @@
 <script lang="ts">
-	import { onDestroy, untrack } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { appIdentityKey } from '#lib/auth/settled-user.js';
 	import SupervisionLessonPicker from '#lib/components/supervision/SupervisionLessonPicker.svelte';
 	import SupervisionSavedPeriods from '#lib/components/supervision/SupervisionSavedPeriods.svelte';
 	import SupervisionRequestReview from '#lib/components/supervision/SupervisionRequestReview.svelte';
+	import SupervisionReportActions from '#lib/components/supervision/SupervisionReportActions.svelte';
 	import { createSupervisionRequestReview } from '#lib/supervision/request-review.svelte.js';
 	import { useSupervisionObservationWrites } from '#lib/supervision/observation-writes.js';
+	import {
+		isFinalizedSupervisionStatus,
+		matchesReviewTarget,
+		observationResultsReleased,
+		projectSupervisionReview,
+		reviewAverageScoreLabel,
+		reviewRatingColumns
+	} from '#lib/supervision/review-result.js';
 	import {
 		supervisionHomeLabel,
 		supervisionHomePath
@@ -63,17 +72,11 @@
 		type SupervisionObservation,
 		type SupervisionObservationReview,
 		type SupervisionObservationStatus,
-		type SupervisionReviewEvaluatorResult,
-		type SupervisionReviewResponse,
-		type SupervisionTemplate,
 		type SupervisionTemplateSummary
 	} from '#lib/api/supervision.js';
 	import {
-		calculateRubricDraftSummary,
 		qualityLevelFromPercentage,
-		sectionRubricProgress,
-		type RubricFormSection,
-		type RubricResponseDraft
+		sectionRubricProgress
 	} from '#lib/utils/supervision-rubric.js';
 	import { PERMISSIONS } from '#lib/permissions/registry.js';
 	import { authStore } from '#lib/stores/auth.js';
@@ -115,6 +118,8 @@
 	let templateLoading = $state(true);
 	let templateError = $state('');
 	let reviewOpen = $state(false);
+	let reviewRegion = $state<HTMLDivElement | null>(null);
+	let openedLinkedSummary = false;
 	let evaluatorAvailabilityError = $state('');
 	let evaluatorAvailabilityLoaded = $state(false);
 	let contextEpoch = 0;
@@ -246,16 +251,36 @@
 					!['published', 'acknowledged', 'completed', 'cancelled'].includes(observation.status)))
 		)
 	);
-	const backHref = $derived(
-		academicContextualMenuPath(
-			supervisionHomePath,
+	const summarySource = $derived(page.url.searchParams.get('from'));
+	const backLabel = $derived(
+		summarySource === 'mine'
+			? 'นิเทศของฉัน'
+			: summarySource === 'overview'
+				? 'ภาพรวมนิเทศการสอน'
+				: supervisionHomeLabel
+	);
+	const backHref = $derived.by(() => {
+		const cycleId = page.url.searchParams.get('cycleId');
+		const sourcePath =
+			summarySource === 'mine' || summarySource === 'overview'
+				? `${supervisionHomePath}/${summarySource}`
+				: supervisionHomePath;
+		const path =
+			summarySource === 'overview' && cycleId
+				? `${sourcePath}?${new URLSearchParams({ cycleId })}`
+				: sourcePath;
+		return academicContextualMenuPath(
+			path,
 			{
-				academicYearId: observation?.academicYearId ?? data.academicYearId,
-				academicTermId: observation?.academicTermId ?? data.academicTermId
+				academicYearId: data.academicYearId ?? observation?.academicYearId ?? null,
+				academicTermId:
+					sourcePath === supervisionHomePath
+						? (observation?.academicTermId ?? data.academicTermId)
+						: data.academicTermId
 			},
 			academicContextOptions
-		)
-	);
+		);
+	});
 	const pageTitle = $derived(observation?.observedDisplayName ?? 'รายละเอียดรายการนิเทศ');
 	const selectedEvaluators = $derived(
 		availableEvaluators.filter((staff) => selectedEvaluatorIds.includes(staff.id))
@@ -263,30 +288,18 @@
 	const unavailableEvaluatorCount = $derived(
 		availableEvaluators.filter((evaluator) => !evaluator.available).length
 	);
-	const reviewRubricSections = $derived(
-		review ? templateSectionsToRubricForm(review.template) : []
-	);
 	const selectedReviewEvaluator = $derived(
 		review?.evaluatorResults.find((result) => result.evaluatorId === selectedReviewEvaluatorId) ??
 			null
 	);
-	const selectedReviewDrafts = $derived(
-		review
-			? selectedReviewEvaluatorId === 'summary'
-				? reviewSummaryDrafts(review)
-				: selectedReviewEvaluator
-					? reviewEvaluatorDrafts(selectedReviewEvaluator)
-					: {}
-			: {}
+	const selectedReview = $derived(
+		review ? projectSupervisionReview(review, selectedReviewEvaluator) : null
 	);
-	const selectedReviewSummary = $derived(
-		review
-			? calculateRubricDraftSummary(
-					reviewRubricSections,
-					selectedReviewDrafts,
-					review.template.ratingMax
-				)
-			: null
+	const reviewRubricSections = $derived(selectedReview?.sections ?? []);
+	const selectedReviewDrafts = $derived(selectedReview?.drafts ?? {});
+	const selectedReviewSummary = $derived(selectedReview?.summary ?? null);
+	const ratingColumns = $derived(
+		review ? reviewRatingColumns(review.template.ratingMin, review.template.ratingMax) : []
 	);
 
 	const routeObservationId = $derived(data.observationId);
@@ -321,6 +334,7 @@
 				review = null;
 				savingAction = null;
 				reviewOpen = false;
+				openedLinkedSummary = false;
 				editLessonOpen = false;
 				editEvaluatorsOpen = false;
 				requestReviewOpen = false;
@@ -413,12 +427,30 @@
 		}
 	});
 
+	$effect(() => {
+		const linked = page.url.searchParams.get('result') === 'summary';
+		if (!linked) openedLinkedSummary = false;
+		if (
+			!linked ||
+			!observation ||
+			!isFinalizedSupervisionStatus(observation.status) ||
+			!canViewReviewDetails
+		)
+			return;
+		untrack(() => {
+			if (openedLinkedSummary) return;
+			openedLinkedSummary = true;
+			openReview();
+			const ownsNavigation = captureMutationOwner();
+			void tick().then(() => {
+				if (ownsNavigation() && page.url.searchParams.get('result') === 'summary')
+					reviewRegion?.focus();
+			});
+		});
+	});
+
 	function manageableStatus(status: SupervisionObservationStatus): boolean {
 		return status === 'requested' || status === 'planned' || status === 'returned';
-	}
-
-	function observationResultsReleased(status: SupervisionObservationStatus): boolean {
-		return status === 'published' || status === 'acknowledged' || status === 'completed';
 	}
 
 	function observationAverageScoreLabel(item: SupervisionObservation): string {
@@ -428,99 +460,8 @@
 			: 'รอเผยแพร่ผล';
 	}
 
-	function templateSectionsToRubricForm(source: SupervisionTemplate): RubricFormSection[] {
-		return source.sections.map((section) => ({
-			localId: section.id,
-			title: section.title,
-			description: section.description ?? '',
-			sortOrder: section.sortOrder,
-			items: section.items.map((item) => ({
-				localId: item.id,
-				label: item.label,
-				description: item.description ?? '',
-				itemType: item.itemType,
-				required: item.required,
-				sortOrder: item.sortOrder
-			}))
-		}));
-	}
-
-	function ratingScale(min: number, max: number): number[] {
-		const start = Math.min(min, max);
-		const end = Math.max(min, max);
-		return Array.from({ length: end - start + 1 }, (_, index) => end - index);
-	}
-
-	function reviewAverageScoreLabel(score?: number | null): string {
-		return score === null || score === undefined ? '-' : score.toFixed(2);
-	}
-
-	function reviewResponseFor(
-		responses: SupervisionReviewResponse[],
-		templateItemId: string
-	): SupervisionReviewResponse | null {
-		return responses.find((response) => response.templateItemId === templateItemId) ?? null;
-	}
-
-	function reviewItemSummaryFor(templateItemId: string) {
-		return (
-			review?.itemSummaries.find((summary) => summary.templateItemId === templateItemId) ?? null
-		);
-	}
-
 	function reviewItemRatingFor(item: { localId: string }): number | null {
-		if (selectedReviewEvaluator) {
-			return (
-				reviewResponseFor(selectedReviewEvaluator.responses, item.localId)?.ratingScore ?? null
-			);
-		}
-		return reviewItemSummaryFor(item.localId)?.averageRating ?? null;
-	}
-
-	function reviewItemTextFor(item: { localId: string }): string {
-		if (selectedReviewEvaluator) {
-			return reviewResponseFor(selectedReviewEvaluator.responses, item.localId)?.textResponse ?? '';
-		}
-		return (
-			review?.evaluatorResults
-				.map((result) => reviewResponseFor(result.responses, item.localId)?.textResponse?.trim())
-				.filter(Boolean)
-				.join('\n\n') ?? ''
-		);
-	}
-
-	function reviewEvaluatorDrafts(
-		evaluator: SupervisionReviewEvaluatorResult
-	): Record<string, RubricResponseDraft> {
-		return Object.fromEntries(
-			evaluator.responses.map((response) => [
-				response.templateItemId,
-				{
-					ratingScore:
-						response.ratingScore === null || response.ratingScore === undefined
-							? ''
-							: String(response.ratingScore),
-					textResponse: response.textResponse ?? ''
-				}
-			])
-		);
-	}
-
-	function reviewSummaryDrafts(
-		source: SupervisionObservationReview
-	): Record<string, RubricResponseDraft> {
-		return Object.fromEntries(
-			source.itemSummaries.map((summary) => [
-				summary.templateItemId,
-				{
-					ratingScore:
-						summary.averageRating === null || summary.averageRating === undefined
-							? ''
-							: String(summary.averageRating),
-					textResponse: ''
-				}
-			])
-		);
+		return selectedReview?.items.get(item.localId)?.rating ?? null;
 	}
 
 	function evaluatorStatusLabel(status: SupervisionEvaluator['status']): string {
@@ -671,14 +612,28 @@
 		return `${term?.name ?? 'ไม่พบภาคเรียน'} / ${year?.name ?? 'ไม่พบปีการศึกษา'}`;
 	}
 
-	async function loadReviewDetail(id = observation?.id) {
-		if (!id || !canViewReviewDetails || !reviewOpen) return;
+	async function loadReviewDetail() {
+		const requested = observation;
+		if (!requested || !canViewReviewDetails || !reviewOpen) return;
 		const ticket = reviewRequest.begin();
+		const ownsRead = captureMutationOwner();
+		const isCurrent = () =>
+			reviewRequest.isCurrent(ticket.revision) && ownsRead() && reviewOpen && canViewReviewDetails;
 		loadingReview = true;
 		reviewError = '';
 		try {
-			const loadedReview = await getSupervisionObservationReview(id, { signal: ticket.signal });
-			if (!reviewRequest.isCurrent(ticket.revision) || !reviewOpen) return;
+			const loadedReview = await getSupervisionObservationReview(requested.id, {
+				signal: ticket.signal
+			});
+			if (!isCurrent()) return;
+			if (
+				!matchesReviewTarget(loadedReview.observation, requested) ||
+				!loadedReview.observation.canReview ||
+				!observationResultsReleased(loadedReview.observation.status)
+			) {
+				review = null;
+				throw new Error('ไม่สามารถเข้าถึงผลประเมินรายการนี้ได้');
+			}
 			review = loadedReview;
 			if (
 				selectedReviewEvaluatorId !== 'summary' &&
@@ -688,11 +643,11 @@
 			)
 				selectedReviewEvaluatorId = 'summary';
 		} catch (loadError) {
-			if (!reviewRequest.isCurrent(ticket.revision) || isAbortError(loadError)) return;
+			if (!isCurrent() || isAbortError(loadError)) return;
 			reviewError =
 				loadError instanceof Error ? loadError.message : 'ไม่สามารถโหลดผลประเมินนิเทศได้';
 		} finally {
-			if (reviewRequest.isCurrent(ticket.revision)) loadingReview = false;
+			if (isCurrent()) loadingReview = false;
 		}
 	}
 
@@ -872,7 +827,7 @@
 	}
 </script>
 
-<PageShell title={pageTitle} {backHref} backPreload={false} backLabel={supervisionHomeLabel}>
+<PageShell title={pageTitle} {backHref} backPreload={false} {backLabel}>
 	<div class="min-w-0 space-y-5" data-testid="supervision-detail" aria-busy={loading}>
 		{#if loading && !observation}
 			<div role="status" aria-label="กำลังโหลด"><PageSkeleton /></div>
@@ -1103,12 +1058,26 @@
 									</div>
 								</dl>
 							{/if}
-							<div class="space-y-4" data-testid="supervision-review" aria-busy={loadingReview}>
-								{#if reviewOpen}
-									<div class="flex justify-end">
-										<Button variant="outline" onclick={() => (reviewOpen = false)}
-											>ปิดผลรายข้อ</Button
-										>
+							<div
+								bind:this={reviewRegion}
+								tabindex="-1"
+								class="space-y-4"
+								data-testid="supervision-review"
+								aria-busy={loadingReview}
+							>
+								{#if reviewOpen || (canViewReviewDetails && isFinalizedSupervisionStatus(observation.status))}
+									<div class="flex flex-wrap justify-between gap-2">
+										{#if canViewReviewDetails && isFinalizedSupervisionStatus(observation.status)}
+											<SupervisionReportActions
+												target={observation}
+												onOpenSummary={reviewOpen ? undefined : openReview}
+											/>
+										{/if}
+										{#if reviewOpen}
+											<Button variant="outline" onclick={() => (reviewOpen = false)}
+												>ปิดผลรายข้อ</Button
+											>
+										{/if}
 									</div>
 								{/if}
 								{#if !observationResultsReleased(observation.status)}
@@ -1121,7 +1090,10 @@
 								{:else if !canViewReviewDetails}
 									<PageState title="คุณไม่มีสิทธิ์ดูผลประเมินรายข้อ" />
 								{:else if !reviewOpen}
-									<Button variant="outline" onclick={openReview}>ดูผลประเมินรายข้อ</Button>
+									{#if !isFinalizedSupervisionStatus(observation.status)}<Button
+											variant="outline"
+											onclick={openReview}>ดูผลประเมินรายข้อ</Button
+										>{/if}
 								{:else if loadingReview && !review}
 									<div role="status" aria-label="กำลังโหลดผลประเมิน">
 										<PageSkeleton variant="detail" />
@@ -1248,7 +1220,7 @@
 														<Table.Header>
 															<Table.Row>
 																<Table.Head class="min-w-72">หัวข้อประเมิน</Table.Head>
-																{#each ratingScale(review.template.ratingMin, review.template.ratingMax) as score (score)}
+																{#each ratingColumns as score (score)}
 																	<Table.Head class="w-14 text-center">{score}</Table.Head>
 																{/each}
 																<Table.Head class="min-w-40">ผล</Table.Head>
@@ -1267,7 +1239,7 @@
 																		{/if}
 																	</Table.Cell>
 																	{#if item.itemType === 'rating'}
-																		{#each ratingScale(review.template.ratingMin, review.template.ratingMax) as score (score)}
+																		{#each ratingColumns as score (score)}
 																			<Table.Cell class="text-center align-middle">
 																				<div
 																					class={cn(
@@ -1276,7 +1248,7 @@
 																							? 'border-primary bg-primary text-primary-foreground'
 																							: !selectedReviewEvaluator &&
 																								  itemRating !== null &&
-																								  Math.round(itemRating) === score
+																								  itemRating === score
 																								? 'border-primary/60 bg-primary/10 text-primary'
 																								: 'bg-muted/20 text-muted-foreground'
 																					)}
@@ -1300,25 +1272,20 @@
 																						เฉลี่ย {reviewAverageScoreLabel(itemRating)}
 																					</Badge>
 																					<p class="text-xs text-muted-foreground">
-																						{reviewItemSummaryFor(item.localId)?.responseCount ?? 0} คำตอบ
+																						{selectedReview?.items.get(item.localId)
+																							?.responseCount ?? 0} คำตอบ
 																					</p>
 																				</div>
 																			{/if}
 																		</Table.Cell>
 																	{:else}
 																		<Table.Cell
-																			colspan={ratingScale(
-																				review.template.ratingMin,
-																				review.template.ratingMax
-																			).length}
+																			colspan={ratingColumns.length + 1}
 																			class="align-top"
 																		>
 																			<p class="whitespace-pre-wrap text-sm">
-																				{reviewItemTextFor(item) || '-'}
+																				{selectedReview?.items.get(item.localId)?.text || '-'}
 																			</p>
-																		</Table.Cell>
-																		<Table.Cell class="align-top">
-																			<Badge variant="outline">ข้อความ</Badge>
 																		</Table.Cell>
 																	{/if}
 																</Table.Row>
