@@ -304,12 +304,17 @@ test('teaching supervision detail protects scores until results are published', 
 	const detailPage = await readRepoFile(
 		'frontend-school/src/routes/(app)/staff/academic/supervision/[id]/+page.svelte'
 	);
+	const reviewResult = await readRepoFile('frontend-school/src/lib/supervision/review-result.ts');
 	const supervisionHandlers = await readRepoFile(
 		'backend-school/crates/school-supervision-http/src/handlers.rs'
 	);
 	const supervisionService = await readSupervisionServices();
 
-	assert.match(detailPage, /function observationResultsReleased/);
+	assert.match(detailPage, /observationResultsReleased\(observation\.status\)/);
+	assert.match(
+		reviewResult,
+		/return status === 'published' \|\| isFinalizedSupervisionStatus\(status\)/
+	);
 	assert.match(detailPage, /function observationAverageScoreLabel/);
 	assert.match(detailPage, /รอเผยแพร่ผล/);
 	assert.match(detailPage, /observationAverageScoreLabel\(observation\)/);

@@ -296,9 +296,13 @@ export async function getSupervisionObservationReview(
 	id: ObservationId,
 	options: ApiRequestOptions = {}
 ): Promise<SupervisionObservationReview> {
+	const requestFetch = options.requestFetch ?? globalThis.fetch;
 	const response = await apiClient.get<SupervisionObservationReview>(
 		`/api/supervision/observations/${id}/review`,
-		options
+		{
+			...options,
+			requestFetch: (input, init) => requestFetch(input, { ...init, cache: 'no-store' })
+		}
 	);
 	return requireApiData(response, 'ไม่สามารถโหลดผลประเมินนิเทศได้');
 }

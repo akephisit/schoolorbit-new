@@ -5,6 +5,7 @@
 	import SupervisionRequestReview from '#lib/components/supervision/SupervisionRequestReview.svelte';
 	import { createSupervisionRequestReview } from '#lib/supervision/request-review.svelte.js';
 	import SupervisionRequestCard from '#lib/components/supervision/SupervisionRequestCard.svelte';
+	import SupervisionReportActions from '#lib/components/supervision/SupervisionReportActions.svelte';
 	import SupervisionBookingCalendar from '#lib/components/supervision/SupervisionBookingCalendar.svelte';
 	import { cycleDateRangeError, cycleDateRangeLabel } from '#lib/supervision/booking-range.js';
 	import SupervisionCycleDelete from '#lib/components/supervision/SupervisionCycleDelete.svelte';
@@ -24,6 +25,10 @@
 		SupervisionWorkspaceRouteData
 	} from '#lib/supervision/workspace-route-data.js';
 	import { useSupervisionObservationWrites } from '#lib/supervision/observation-writes.js';
+	import {
+		finalizedSupervisionStatuses,
+		isFinalizedSupervisionStatus
+	} from '#lib/supervision/review-result.js';
 	import { captureRouteLoad, type RouteLoadResult } from '#lib/navigation/route-load.js';
 	import {
 		resolveSupervisionRead,
@@ -327,6 +332,12 @@
 	let overviewCycleId = $state('');
 	let progress = $state<SupervisionCycleProgress | null>(null);
 	let teacherStatusRows = $state<SupervisionTeacherStatusRow[]>([]);
+	let historyTeacher = $state.raw<SupervisionTeacherStatusRow | null>(null);
+	let completedHistory = $state.raw<SupervisionObservation[]>([]);
+	let historyLoading = $state(false);
+	let historyError = $state('');
+	let historyTrigger: HTMLElement | null = null;
+	let historyScope = '';
 	let loadingProgress = $state(false);
 	let loadingTeacherStatus = $state(false);
 	let createCycleDialogOpen = $state(false);
@@ -350,6 +361,7 @@
 	const evaluationTemplateRequest = new LatestRequest();
 	const progressRequest = new LatestRequest();
 	const teacherStatusRequest = new LatestRequest();
+	const historyRequest = new LatestRequest();
 
 	const templateChoices = $derived(routeData ? templateSummaries : templates);
 
@@ -503,6 +515,7 @@
 	onDestroy(() => {
 		mutationLifetime += 1;
 		requestReview.reset();
+		historyRequest.abort();
 	});
 
 	function captureMutationOwner() {
@@ -524,6 +537,18 @@
 	function currentManagementContext() {
 		return `${appIdentityKey()}:${section}:${academicYearId ?? ''}:${academicTermId ?? ''}`;
 	}
+
+	function currentReportScope() {
+		return `${currentManagementContext()}:${overviewCycleId}:${canReadObservations}`;
+	}
+
+	$effect.pre(() => {
+		void routeIdentity;
+		const scope = currentReportScope();
+		if (scope === historyScope) return;
+		historyScope = scope;
+		closeTeacherHistory();
+	});
 
 	$effect.pre(() => {
 		const source = routeData;
@@ -915,6 +940,80 @@
 			{ academicYearId: item.academicYearId, academicTermId: item.academicTermId ?? null },
 			academicContextOptions
 		);
+	}
+
+	function reportSummaryHref(observationId: string): string {
+		const query = new URLSearchParams({
+			result: 'summary',
+			from: section,
+			...(section === 'overview' && overviewCycleId ? { cycleId: overviewCycleId } : {})
+		});
+		return academicContextualMenuPath(
+			`/staff/academic/supervision/${observationId}?${query}`,
+			{ academicYearId, academicTermId },
+			academicContextOptions
+		);
+	}
+
+	function closeTeacherHistory() {
+		historyRequest.abort();
+		historyTeacher = null;
+		completedHistory = [];
+		historyLoading = false;
+		historyError = '';
+	}
+
+	function openTeacherHistory(teacher: SupervisionTeacherStatusRow, trigger: HTMLElement) {
+		historyTrigger = trigger;
+		historyTeacher = teacher;
+		void loadTeacherHistory();
+	}
+
+	async function loadTeacherHistory() {
+		if (!historyTeacher || !canReadObservations || !academicYearId || !overviewCycleId) return;
+		const { teacherId } = historyTeacher;
+		const { revision, signal } = historyRequest.begin();
+		const scope = currentReportScope();
+		const url = page.url.href;
+		const yearId = academicYearId;
+		const termId = academicTermId;
+		const cycleId = overviewCycleId;
+		const isCurrent = () =>
+			historyRequest.isCurrent(revision) &&
+			scope === currentReportScope() &&
+			url === page.url.href &&
+			teacherId === historyTeacher?.teacherId;
+		historyLoading = true;
+		historyError = '';
+		try {
+			const results = await Promise.all(
+				finalizedSupervisionStatuses.map((status) =>
+					listSupervisionObservations(
+						{ academicYearId: yearId, academicTermId: termId ?? undefined, cycleId, status },
+						{ signal }
+					)
+				)
+			);
+			if (!isCurrent()) return;
+			const scoped = results
+				.flat()
+				.filter(
+					(item) =>
+						item.canReview &&
+						isFinalizedSupervisionStatus(item.status) &&
+						item.observedUserId === teacherId &&
+						item.cycleId === cycleId &&
+						item.academicYearId === yearId &&
+						(!termId || item.academicTermId === termId)
+				);
+			completedHistory = [...new Map(scoped.map((item) => [item.id, item])).values()].sort(
+				(left, right) => right.observedAt.localeCompare(left.observedAt)
+			);
+		} catch (error) {
+			if (isCurrent() && !isAbortError(error)) historyError = 'โหลดประวัติผลนิเทศไม่สำเร็จ';
+		} finally {
+			if (isCurrent()) historyLoading = false;
+		}
 	}
 
 	function observationSubjectLabel(observation: SupervisionObservation): string {
@@ -2224,7 +2323,7 @@
 													{observationEvaluatorNames(observation)}
 												</p>
 											</div>
-											<div class="flex shrink-0 flex-wrap gap-2">
+											<div class="flex min-w-0 flex-wrap items-start gap-2">
 												<Button
 													size="sm"
 													variant={canCorrect ? 'default' : 'outline'}
@@ -2314,6 +2413,13 @@
 															</Dialog.Content>
 														{/if}
 													</Dialog.Root>
+												{/if}
+												{#if observation.canReview && isFinalizedSupervisionStatus(observation.status)}
+													<SupervisionReportActions
+														target={observation}
+														summaryHref={reportSummaryHref(observation.id)}
+														getScope={currentReportScope}
+													/>
 												{/if}
 											</div>
 										</div>
@@ -2996,12 +3102,16 @@
 											<Table.Head>ขั้นตอนถัดไป</Table.Head>
 											<Table.Head>ผู้ประเมิน</Table.Head>
 											<Table.Head class="text-right">คะแนน</Table.Head>
+											{#if canReadObservations}<Table.Head>ผลนิเทศ</Table.Head>{/if}
 										</Table.Row>
 									</Table.Header>
 									<Table.Body>
 										{#if teacherStatusRows.length === 0}
 											<Table.Row>
-												<Table.Cell colspan={7} class="h-24 text-center text-muted-foreground">
+												<Table.Cell
+													colspan={canReadObservations ? 8 : 7}
+													class="h-24 text-center text-muted-foreground"
+												>
 													{overviewCycleId
 														? 'ไม่มีข้อมูลสถานะครูในรอบนี้'
 														: 'เลือกรอบนิเทศเพื่อดูสถานะครู'}
@@ -3038,6 +3148,35 @@
 															? '-'
 															: row.averageRating.toFixed(2)}
 													</Table.Cell>
+													{#if canReadObservations}
+														<Table.Cell>
+															{#if row.observationId && academicYearId}
+																<div class="min-w-40 space-y-2">
+																	{#if isFinalizedSupervisionStatus(row.status)}
+																		<SupervisionReportActions
+																			target={{
+																				id: row.observationId,
+																				academicYearId,
+																				academicTermId: academicTermId ?? undefined,
+																				cycleId: overviewCycleId,
+																				observedUserId: row.teacherId
+																			}}
+																			summaryHref={reportSummaryHref(row.observationId)}
+																			getScope={currentReportScope}
+																		/>
+																	{/if}
+																	<Button
+																		size="sm"
+																		variant="ghost"
+																		aria-haspopup="dialog"
+																		onclick={(event) =>
+																			openTeacherHistory(row, event.currentTarget)}
+																		>ผลนิเทศที่ผ่านมา</Button
+																	>
+																</div>
+															{/if}
+														</Table.Cell>
+													{/if}
 												</Table.Row>
 											{/each}
 										{/if}
@@ -3051,6 +3190,64 @@
 		</div>
 	{/if}
 </PageShell>
+
+<Dialog.Root
+	open={historyTeacher !== null}
+	onOpenChange={(open) => {
+		if (!open) closeTeacherHistory();
+	}}
+>
+	<Dialog.Content
+		class={cn(dialogClass, 'sm:max-w-2xl')}
+		onCloseAutoFocus={(event) => {
+			if (historyTrigger?.isConnected) {
+				event.preventDefault();
+				historyTrigger.focus();
+			}
+		}}
+	>
+		<Dialog.Header class={dialogHeaderClass}>
+			<Dialog.Title>ผลนิเทศที่ผ่านมา</Dialog.Title>
+			<Dialog.Description
+				>{historyTeacher?.teacherDisplayName} · {cycles.find(
+					(cycle) => cycle.id === overviewCycleId
+				)?.title}</Dialog.Description
+			>
+		</Dialog.Header>
+		<div class={dialogBodyClass} aria-busy={historyLoading}>
+			{#if historyLoading}
+				<div role="status" aria-label="กำลังโหลดผลนิเทศ"><PageSkeleton variant="detail" /></div>
+			{:else if historyError}
+				<PageState
+					variant="error"
+					title={historyError}
+					actionLabel="ลองใหม่"
+					onaction={loadTeacherHistory}
+				/>
+			{:else if completedHistory.length === 0}
+				<PageState title="ยังไม่มีผลนิเทศที่เสร็จสิ้นในรอบนี้" />
+			{:else}
+				<ul class="divide-y rounded-md border">
+					{#each completedHistory as observation (observation.id)}
+						<li class="flex flex-wrap items-center justify-between gap-3 p-3">
+							<div class="min-w-0">
+								<p class="font-medium wrap-anywhere">{observationSubjectLabel(observation)}</p>
+								<p class="text-sm text-muted-foreground">
+									{formatDate(observation.observedAt)} · {observationPeriodLabel(observation)}
+								</p>
+							</div>
+							<SupervisionReportActions
+								target={observation}
+								summaryHref={reportSummaryHref(observation.id)}
+								getScope={currentReportScope}
+							/>
+						</li>
+					{/each}
+				</ul>
+			{/if}
+		</div>
+	</Dialog.Content>
+</Dialog.Root>
 
 <Dialog.Root bind:open={evaluationDialogOpen} onOpenChange={setEvaluationDialogOpen}>
 	<Dialog.Content class={cn(dialogClass, 'sm:max-w-5xl')}>

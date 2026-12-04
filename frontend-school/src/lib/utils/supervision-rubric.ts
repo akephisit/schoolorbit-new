@@ -143,13 +143,20 @@ export function createBlankRubricItem(itemType: RubricItemType, sortOrder: numbe
 	};
 }
 
+export const supervisionQualityLevels = [
+	{ minimum: 90, label: 'ดีมาก' },
+	{ minimum: 80, label: 'ดี' },
+	{ minimum: 70, label: 'พอใช้' },
+	{ minimum: 60, label: 'ควรปรับปรุง' },
+	{ minimum: null, label: 'ไม่ผ่าน' }
+] as const;
+
 export function qualityLevelFromPercentage(percentage: number | null | undefined): string {
 	if (percentage === null || percentage === undefined || Number.isNaN(percentage)) return '-';
-	if (percentage >= 90) return 'ดีมาก';
-	if (percentage >= 80) return 'ดี';
-	if (percentage >= 70) return 'พอใช้';
-	if (percentage >= 60) return 'ควรปรับปรุง';
-	return 'ไม่ผ่าน';
+	return (
+		supervisionQualityLevels.find(({ minimum }) => minimum === null || percentage >= minimum)
+			?.label ?? '-'
+	);
 }
 
 export function calculateRubricDraftSummary(
