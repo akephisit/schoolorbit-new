@@ -21,6 +21,15 @@ export function observationResultsReleased(status: SupervisionObservationStatus)
 	return status === 'published' || isFinalizedSupervisionStatus(status);
 }
 
+export function supervisionAcknowledgement(observation: SupervisionObservation) {
+	return observation.actions
+		.filter(
+			({ actionKind }) =>
+				actionKind === 'acknowledged' || actionKind === 'acknowledged_with_comment'
+		)
+		.toSorted((first, second) => second.createdAt.localeCompare(first.createdAt))[0];
+}
+
 export type SupervisionReportTarget = Pick<SupervisionObservation, 'id' | 'academicYearId'> &
 	Partial<Pick<SupervisionObservation, 'academicTermId' | 'cycleId' | 'observedUserId'>>;
 

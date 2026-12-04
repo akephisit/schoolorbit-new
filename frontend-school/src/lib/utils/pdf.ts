@@ -107,7 +107,7 @@ let measureCtx: CanvasRenderingContext2D | null = null;
 let thSarabunMeasureReady = false;
 type PdfFontWeight = 'normal' | 'bold';
 
-async function ensureTHSarabunNewMeasurement(): Promise<void> {
+export async function ensureTHSarabunNewMeasurement(): Promise<void> {
 	if (thSarabunMeasureReady || typeof document === 'undefined') return;
 	try {
 		const faces = await Promise.all(
@@ -209,7 +209,7 @@ function approxTextWidthPt(text: string, fontSizePt: number): number {
  *  fallback: ถ้า word ใด ๆ กว้างกว่า maxWidth (คำทับศัพท์ที่ dict ไม่รู้จัก เช่น
  *  "ไฮโดรโปนิกส์") → sub-segment เป็น grapheme cluster (= syllable ในไทย)
  *  fallback อีกระดับ = return text เดิมถ้า Segmenter ไม่มี */
-function wrapThaiToLines(
+export function wrapThaiToLines(
 	text: string | undefined | null,
 	maxWidthPt: number,
 	fontSizePt: number,

@@ -1,10 +1,12 @@
 import type { SupervisionObservationReview } from '#lib/api/supervision.js';
 import type { Content, TableCell, TDocumentDefinitions } from 'pdfmake/interfaces';
 import { supervisionQualityLevels } from '#lib/utils/supervision-rubric.js';
+import { wrapThaiToLines } from '#lib/utils/pdf.js';
 import {
 	projectSupervisionReview,
 	reviewAverageScoreLabel,
-	reviewRatingColumns
+	reviewRatingColumns,
+	supervisionAcknowledgement
 } from '#lib/supervision/review-result.js';
 
 interface ReportHeading {
@@ -22,16 +24,18 @@ const schoolTime = new Intl.DateTimeFormat('th-TH', {
 	timeStyle: 'short',
 	timeZone: 'Asia/Bangkok'
 });
-const thaiWords = new Intl.Segmenter('th', { granularity: 'word' });
+const horizontalMargin = 34;
+const pageTextWidth = 595.28 - 2 * horizontalMargin;
+const bodyFontSize = 14;
+const scoreColumnPadding = 8.55;
 
-function wrapThai(text: string): string {
-	return text.replace(/[\u0e00-\u0e7f]+/gu, (words) =>
-		Array.from(thaiWords.segment(words), ({ segment }) => segment).join('\u200b')
-	);
-}
-
-function pdfText(value?: string | null): string {
-	return wrapThai(value?.trim() ?? '');
+function pdfText(
+	value?: string | null,
+	width = pageTextWidth,
+	size = bodyFontSize,
+	weight: 'normal' | 'bold' = 'normal'
+): string {
+	return wrapThaiToLines(value?.trim(), width - 4, size, weight);
 }
 
 function quietDate(value: string, formatter: Intl.DateTimeFormat): string {
@@ -44,7 +48,11 @@ function fact(label: string, value?: string | null): string {
 }
 
 function sectionHeading(text: string): Content {
-	return { text: pdfText(text), style: 'sectionHeading', headlineLevel: 1 };
+	return {
+		text: pdfText(text, pageTextWidth, 17, 'bold'),
+		style: 'sectionHeading',
+		headlineLevel: 1
+	};
 }
 
 // The short downward leg and longer upward leg stay inside the outlined box.
@@ -61,6 +69,15 @@ type ReviewView = ReturnType<typeof projectSupervisionReview>;
 
 function rubricTable(view: ReviewView, scale: number[], aggregate: boolean): Content {
 	const scoreColumnCount = scale.length;
+	const ratingWidths = scale.map((score) => Math.max(19, String(score).length * 5 + 3));
+	const feedbackWidth = 98;
+	const topicWidth =
+		pageTextWidth -
+		feedbackWidth -
+		ratingWidths.reduce((sum, width) => sum + width, 0) -
+		(scoreColumnCount + 2) * scoreColumnPadding -
+		0.55;
+	const mergedWidth = pageTextWidth - scoreColumnPadding - 0.55;
 	const fill = Array.from({ length: scoreColumnCount }, () => '');
 	const headerRows = scoreColumnCount ? 2 : 1;
 	const body: TableCell[][] = [
@@ -94,7 +111,12 @@ function rubricTable(view: ReviewView, scale: number[], aggregate: boolean): Con
 	for (const section of view.sections) {
 		body.push([
 			{
-				text: [section.title, section.description].filter(Boolean).map(pdfText).join('\n'),
+				text: pdfText(
+					[section.title, section.description].filter(Boolean).join('\n'),
+					mergedWidth,
+					bodyFontSize,
+					'bold'
+				),
 				bold: true,
 				fillColor: '#f3f4f6',
 				colSpan: scoreColumnCount + 2
@@ -105,11 +127,11 @@ function rubricTable(view: ReviewView, scale: number[], aggregate: boolean): Con
 		for (const item of section.items) {
 			const projected = view.items.get(item.localId);
 			const rating = projected?.rating;
-			const heading = [item.label, item.description].filter(Boolean).map(pdfText).join('\n');
+			const heading = [item.label, item.description].filter(Boolean).join('\n');
 			if (item.itemType === 'text') {
 				body.push([
 					{
-						text: [heading, pdfText(projected?.text)].filter(Boolean).join('\n'),
+						text: pdfText([heading, projected?.text].filter(Boolean).join('\n'), mergedWidth),
 						colSpan: scoreColumnCount + 2
 					},
 					...fill,
@@ -118,10 +140,13 @@ function rubricTable(view: ReviewView, scale: number[], aggregate: boolean): Con
 				continue;
 			}
 			body.push([
-				{ text: heading },
+				{ text: pdfText(heading, topicWidth) },
 				...scale.map((score) => (rating === score ? checkmark() : '')),
 				{
-					text: [rating == null ? '' : reviewAverageScoreLabel(rating), pdfText(projected?.text)]
+					text: [
+						rating == null ? '' : reviewAverageScoreLabel(rating),
+						pdfText(projected?.text, feedbackWidth)
+					]
 						.filter(Boolean)
 						.join('\n'),
 					alignment: projected?.text ? 'left' : 'center'
@@ -133,7 +158,7 @@ function rubricTable(view: ReviewView, scale: number[], aggregate: boolean): Con
 		table: {
 			headerRows,
 			keepWithHeaderRows: 1,
-			widths: ['*', ...scale.map((score) => Math.max(19, String(score).length * 5 + 3)), 98],
+			widths: ['*', ...ratingWidths, feedbackWidth],
 			body
 		},
 		layout: {
@@ -180,7 +205,11 @@ function scoreSummary(view: ReviewView): Content {
 			? ''
 			: `คิดเป็นร้อยละ ${summary.percentage.toFixed(2)}% · ระดับคุณภาพ ${summary.qualityLabel}`
 	];
-	return { text: facts.filter(Boolean).join('     '), bold: true, margin: [0, 5, 0, 8] };
+	return {
+		text: pdfText(facts.filter(Boolean).join('     '), pageTextWidth, bodyFontSize, 'bold'),
+		bold: true,
+		margin: [0, 5, 0, 8]
+	};
 }
 
 function signature(label: string, name?: string | null, role?: string | null): Content {
@@ -190,8 +219,8 @@ function signature(label: string, name?: string | null, role?: string | null): C
 		unbreakable: true,
 		stack: [
 			{ text: `ลงชื่อ ....................................... ${label}` },
-			...(name?.trim() ? [{ text: `(${pdfText(name)})` }] : []),
-			...(role?.trim() ? [{ text: pdfText(role) }] : [])
+			...(name?.trim() ? [{ text: pdfText(`(${name.trim()})`, pageTextWidth / 2) }] : []),
+			...(role?.trim() ? [{ text: pdfText(role, pageTextWidth / 2) }] : [])
 		]
 	};
 }
@@ -219,12 +248,7 @@ export function buildSupervisionReport(
 	]
 		.filter(Boolean)
 		.join(' · ');
-	const acknowledgement = observation.actions
-		.filter(
-			({ actionKind }) =>
-				actionKind === 'acknowledged' || actionKind === 'acknowledged_with_comment'
-		)
-		.toSorted((first, second) => second.createdAt.localeCompare(first.createdAt))[0];
+	const acknowledgement = supervisionAcknowledgement(observation);
 	const names = submitted
 		.map((evaluator) =>
 			[evaluator.evaluatorDisplayName, evaluator.roleLabel].filter(Boolean).join(' · ')
@@ -242,8 +266,8 @@ export function buildSupervisionReport(
 		info: { title: 'แบบนิเทศการจัดการเรียนรู้' },
 		pageSize: 'A4',
 		pageOrientation: 'portrait',
-		pageMargins: [34, 34, 34, 36],
-		defaultStyle: { font: 'THSarabunNew', fontSize: 14, color: '#111827' },
+		pageMargins: [horizontalMargin, 34, horizontalMargin, 36],
+		defaultStyle: { font: 'THSarabunNew', fontSize: bodyFontSize, color: '#111827' },
 		styles: {
 			title: { fontSize: 23, bold: true, alignment: 'center' },
 			sectionHeading: { fontSize: 17, bold: true, margin: [0, 9, 0, 3] }
@@ -252,7 +276,7 @@ export function buildSupervisionReport(
 			text: `หน้า ${current} / ${total}`,
 			alignment: 'right',
 			fontSize: 12,
-			margin: [34, 7, 34, 0]
+			margin: [horizontalMargin, 7, horizontalMargin, 0]
 		}),
 		pageBreakBefore: (node, nodes) =>
 			node.headlineLevel === 1 && nodes.getFollowingNodesOnPage().length === 0,
@@ -267,13 +291,14 @@ export function buildSupervisionReport(
 				: []),
 			{ text: pdfText(template.title), alignment: 'center', margin: [0, 2, 0, 9] },
 			{
-				text: [
-					fact('ชื่อผู้รับการนิเทศ', observation.observedDisplayName),
-					fact('ผู้นิเทศ', names.join(', '))
-				]
-					.filter(Boolean)
-					.map(pdfText)
-					.join('\n')
+				text: pdfText(
+					[
+						fact('ชื่อผู้รับการนิเทศ', observation.observedDisplayName),
+						fact('ผู้นิเทศ', names.join(', '))
+					]
+						.filter(Boolean)
+						.join('\n')
+				)
 			},
 			...observation.periods
 				.toSorted((left, right) => left.position - right.position)
@@ -283,17 +308,18 @@ export function buildSupervisionReport(
 					const start = quietDate(period.observedAt, schoolTime);
 					const end = period.endsAt ? quietDate(period.endsAt, schoolTime) : '';
 					return {
-						text: [
-							fact('รายวิชา', lessonSnapshot.subjectName || manualLesson?.subjectName),
-							fact('ชั้น', lessonSnapshot.classroomLabel || manualLesson?.classroomLabel),
-							fact('ห้อง', lessonSnapshot.roomLabel || manualLesson?.roomLabel),
-							fact('วันที่สอน', date),
-							lessonSnapshot.periodLabel?.trim() || manualLesson?.periodLabel?.trim(),
-							fact('เวลา', start ? `${start}${end ? `–${end}` : ''} น.` : '')
-						]
-							.filter(Boolean)
-							.map(pdfText)
-							.join('    '),
+						text: pdfText(
+							[
+								fact('รายวิชา', lessonSnapshot.subjectName || manualLesson?.subjectName),
+								fact('ชั้น', lessonSnapshot.classroomLabel || manualLesson?.classroomLabel),
+								fact('ห้อง', lessonSnapshot.roomLabel || manualLesson?.roomLabel),
+								fact('วันที่สอน', date),
+								lessonSnapshot.periodLabel?.trim() || manualLesson?.periodLabel?.trim(),
+								fact('เวลา', start ? `${start}${end ? `–${end}` : ''} น.` : '')
+							]
+								.filter(Boolean)
+								.join('    ')
+						),
 						margin: [0, 2, 0, 0]
 					};
 				}),
@@ -303,6 +329,15 @@ export function buildSupervisionReport(
 				),
 				margin: [0, 6, 0, 0]
 			},
+			...(template.ratingMin === 1 && template.ratingMax === 5
+				? [
+						{
+							text: supervisionQualityLevels
+								.map(({ label }, index) => `${5 - index} = ${label}`)
+								.join('    ')
+						}
+					]
+				: []),
 			...views.flatMap(({ title, projection, aggregate }) => [
 				sectionHeading(title),
 				rubricTable(projection, scale, aggregate),

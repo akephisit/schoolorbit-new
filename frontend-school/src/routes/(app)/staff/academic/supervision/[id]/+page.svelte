@@ -14,7 +14,8 @@
 		observationResultsReleased,
 		projectSupervisionReview,
 		reviewAverageScoreLabel,
-		reviewRatingColumns
+		reviewRatingColumns,
+		supervisionAcknowledgement
 	} from '#lib/supervision/review-result.js';
 	import {
 		supervisionHomeLabel,
@@ -298,6 +299,7 @@
 	const reviewRubricSections = $derived(selectedReview?.sections ?? []);
 	const selectedReviewDrafts = $derived(selectedReview?.drafts ?? {});
 	const selectedReviewSummary = $derived(selectedReview?.summary ?? null);
+	const acknowledgement = $derived(review ? supervisionAcknowledgement(review.observation) : null);
 	const ratingColumns = $derived(
 		review ? reviewRatingColumns(review.template.ratingMin, review.template.ratingMax) : []
 	);
@@ -478,7 +480,8 @@
 		if (!value) return '-';
 		return new Date(value).toLocaleString('th-TH', {
 			dateStyle: 'medium',
-			timeStyle: 'short'
+			timeStyle: 'short',
+			timeZone: 'Asia/Bangkok'
 		});
 	}
 
@@ -1115,7 +1118,7 @@
 										>{/if}
 									<div class="space-y-4" data-supervision-review-rubric="readonly">
 										<div
-											class="grid gap-3 rounded-md border bg-muted/20 p-3 text-sm sm:grid-cols-2 lg:grid-cols-4"
+											class="grid gap-3 rounded-md border bg-muted/20 p-3 text-sm sm:grid-cols-2 lg:grid-cols-5"
 										>
 											<div>
 												<p class="text-xs text-muted-foreground">มุมมอง</p>
@@ -1140,6 +1143,14 @@
 												</p>
 											</div>
 											<div>
+												<p class="text-xs text-muted-foreground">รวมคะแนนทั้งหมด</p>
+												<p class="font-medium">
+													{#if selectedReviewSummary?.ratingItemCount}
+														{reviewAverageScoreLabel(selectedReviewSummary.totalScore)} / {selectedReviewSummary.maxScore}
+													{:else}—{/if}
+												</p>
+											</div>
+											<div>
 												<p class="text-xs text-muted-foreground">ระดับคุณภาพ</p>
 												<p class="font-medium">
 													{selectedReviewSummary?.percentage === null ||
@@ -1149,6 +1160,20 @@
 												</p>
 											</div>
 										</div>
+										{#if acknowledgement}
+											<div class="space-y-1 rounded-md border bg-muted/20 p-3 text-sm">
+												<p class="font-medium">
+													รับทราบผลแล้ว <time datetime={acknowledgement.createdAt}
+														>{formatDateTime(acknowledgement.createdAt)}</time
+													>
+												</p>
+												{#if acknowledgement.comment?.trim()}<p
+														class="wrap-anywhere whitespace-pre-wrap text-muted-foreground"
+													>
+														{acknowledgement.comment}
+													</p>{/if}
+											</div>
+										{/if}
 
 										<div
 											class="flex flex-wrap gap-2"

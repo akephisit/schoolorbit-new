@@ -31,6 +31,7 @@
 	const downloadRequest = new LatestRequest();
 	let downloading = $state(false);
 	let error = $state('');
+	let activeScope = '';
 
 	function currentScope() {
 		return JSON.stringify([
@@ -48,7 +49,9 @@
 	$effect.pre(() => {
 		void $authStore;
 		void $userPermissions;
-		currentScope();
+		const scope = currentScope();
+		if (scope === activeScope) return;
+		activeScope = scope;
 		downloadRequest.abort();
 		downloading = false;
 		error = '';

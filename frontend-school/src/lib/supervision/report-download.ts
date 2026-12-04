@@ -4,6 +4,7 @@ import { getRequiredPublicSchoolInfo } from '#lib/api/school.js';
 import type { SupervisionObservationReview } from '#lib/api/supervision.js';
 import { blobToDataUrl, loadTimetablePdfLogoDataUrl } from '#lib/utils/timetable-pdf-logo.js';
 import { buildSupervisionReport } from '#lib/supervision/report-document.js';
+import { ensureTHSarabunNewMeasurement } from '#lib/utils/pdf.js';
 
 async function rasterizeLogo(source: string): Promise<string> {
 	const image = new Image();
@@ -26,7 +27,8 @@ export async function generateSupervisionPdf(
 ): Promise<Blob> {
 	const [{ default: pdfMake }, school] = await Promise.all([
 		import('pdfmake/build/pdfmake'),
-		getRequiredPublicSchoolInfo({ signal })
+		getRequiredPublicSchoolInfo({ signal }),
+		ensureTHSarabunNewMeasurement()
 	]);
 	signal.throwIfAborted();
 	const logoDataUrl = await loadTimetablePdfLogoDataUrl({

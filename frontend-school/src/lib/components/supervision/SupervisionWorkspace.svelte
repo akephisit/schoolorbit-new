@@ -337,6 +337,7 @@
 	let historyLoading = $state(false);
 	let historyError = $state('');
 	let historyTrigger: HTMLElement | null = null;
+	let historyScope = '';
 	let loadingProgress = $state(false);
 	let loadingTeacherStatus = $state(false);
 	let createCycleDialogOpen = $state(false);
@@ -543,7 +544,9 @@
 
 	$effect.pre(() => {
 		void routeIdentity;
-		currentReportScope();
+		const scope = currentReportScope();
+		if (scope === historyScope) return;
+		historyScope = scope;
 		closeTeacherHistory();
 	});
 
