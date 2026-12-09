@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Response } from '@playwright/test';
+import { expect, test as base, type Page, type Response } from '@playwright/test';
 import {
 	sessionCookie,
 	startNotificationRecoveryProxy
@@ -6,6 +6,9 @@ import {
 
 let fixture: Awaited<ReturnType<typeof startNotificationRecoveryProxy>>;
 let streamResponse: Response;
+const test = base.extend<{ unreadAfterInitialSnapshot: number | null }>({
+	unreadAfterInitialSnapshot: [null, { option: true }]
+});
 
 test.describe.configure({ mode: 'serial' });
 test.use({
@@ -20,9 +23,11 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
 	await fixture?.close();
 });
-test.beforeEach(async ({ context, page }) => {
+test.beforeEach(async ({ context, page, unreadAfterInitialSnapshot }) => {
 	await expect.poll(() => fixture.openStreams).toBe(0);
 	fixture.reset();
+	if (unreadAfterInitialSnapshot !== null)
+		fixture.setUnreadAfterInitialSnapshot(unreadAfterInitialSnapshot);
 	await context.addCookies([
 		{
 			name: '__Host-schoolorbit_session',
@@ -43,11 +48,13 @@ test.beforeEach(async ({ context, page }) => {
 	await page.getByRole('button', { name: 'Start notifications' }).click();
 	await expect(page.locator('#ready')).toHaveText('connected');
 	await expect(page.locator('#identity')).toHaveText('synthetic-user');
-	await expect(page.locator('#unread')).toHaveText('1');
-	await expect(page.locator('#work')).toHaveText('2');
 	await expect.poll(() => fixture.openStreams).toBe(1);
 	streamResponse = await streamReady;
-	await expect(page.locator('#error')).toBeEmpty();
+	await expect
+		.poll(() => pathsAfter(0).filter((path) => path === '/api/notifications'))
+		.toHaveLength(2);
+	await expect(page.locator('#inbox-loading')).toHaveText('false');
+	await expectState(page, unreadAfterInitialSnapshot ?? 1, 2);
 });
 
 function pathsAfter(index: number) {
@@ -98,6 +105,30 @@ test('the exact Nginx SSE location streams small messages with credentialed CORS
 		return response.status;
 	}, fixture.apiUrl);
 	expect(preflight).toBe(204);
+});
+
+test.describe('first stream subscription', () => {
+	test.use({ unreadAfterInitialSnapshot: 3 });
+	test('finds an inbox item accepted before the stream opened', async ({ page }) => {
+		await expectState(page, 3, 2);
+		const paths = pathsAfter(0);
+		expect(paths.filter((path) => path === '/api/auth/me')).toHaveLength(1);
+		expect(paths.filter((path) => path === '/api/me/work-items/counts')).toHaveLength(1);
+		expect(fixture.connections).toBe(1);
+	});
+});
+
+test('opening the bell retrieves durable notifications without a transport event', async ({
+	page
+}) => {
+	const index = fixture.requests.length;
+	fixture.setState(5, 2);
+	await expectState(page, 1, 2);
+	await page.locator('#bell').getByRole('button').click();
+	await expect(page.getByRole('button', { name: /Synthetic snapshot 5/ })).toBeVisible();
+	await expectState(page, 5, 2);
+	expect(pathsAfter(index)).toEqual(['/api/notifications']);
+	expect(fixture.connections).toBe(1);
 });
 
 test('ordinary EOF uses native reconnect then authenticates and catches up inbox/work', async ({
