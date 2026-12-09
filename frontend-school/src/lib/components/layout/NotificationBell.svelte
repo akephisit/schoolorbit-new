@@ -42,7 +42,11 @@
 	}
 </script>
 
-<Popover.Root>
+<Popover.Root
+	onOpenChange={(open) => {
+		if (open && identity) void notificationStore.fetchNotifications();
+	}}
+>
 	<Popover.Trigger class={buttonVariants({ variant: 'ghost', size: 'icon' }) + ' relative'}>
 		<Bell class="h-5 w-5" />
 		{#if $notificationStore.unreadCount > 0}

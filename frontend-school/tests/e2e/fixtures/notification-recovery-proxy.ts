@@ -49,6 +49,8 @@ function harnessPage(): Plugin {
 		load(id) {
 			if (id !== `\0${entry}`) return;
 			return `
+import { mount } from 'svelte';
+import NotificationBell from '/src/lib/components/layout/NotificationBell.svelte';
 import { notificationStore } from '/src/lib/stores/notification.ts';
 import { workStore } from '/src/lib/stores/work.ts';
 import { authStore } from '/src/lib/stores/auth.ts';
@@ -57,6 +59,7 @@ const show = (id, value) => document.querySelector('#' + id).textContent = Strin
 notificationStore.subscribe(state => {
   show('unread', state.unreadCount);
   show('inbox', state.notifications.map(item => item.id).join(','));
+  show('inbox-loading', state.loading);
 });
 workStore.subscribe(state => {
   show('work', state.counts.total);
@@ -72,8 +75,8 @@ authStore.subscribe(state => {
 document.querySelector('#start').onclick = async () => {
   try {
     if (await authAPI.refreshCurrentUser() !== 'authenticated') throw new Error('fixture authentication failed');
-    await Promise.all([notificationStore.fetchNotifications(), workStore.fetchCounts()]);
-    notificationStore.initSSE();
+    mount(NotificationBell, { target: document.querySelector('#bell') });
+    await workStore.fetchCounts();
     show('ready', 'connected');
   } catch (error) { show('error', error.message); }
 };
@@ -97,6 +100,7 @@ addEventListener('pagehide', () => notificationStore.closeSSE());
 				response.end(`<!doctype html><html><body>
 <button id="start">Start notifications</button><button id="logout">Log out</button>
 <output id="ready"></output><output id="identity"></output><output id="unread"></output>
+<div id="bell"></div><output id="inbox-loading"></output>
 <output id="inbox"></output><output id="work"></output><output id="windows"></output><output id="error"></output>
 <script>globalThis.__sveltekit_dev={env:{PUBLIC_SCHOOL_SUBDOMAIN:"fixture"}};</script>
 <script type="module" src="/@id/${entry}"></script></body></html>`);
@@ -116,8 +120,21 @@ export async function startNotificationRecoveryProxy() {
 	let authStatus = 200;
 	let unread = 1;
 	let workTotal = 2;
+	let unreadAfterInitialSnapshot: number | null = null;
+	let pendingFirstStream: ServerResponse | null = null;
 	let holdSnapshots = false;
 	let connections = 0;
+	function openStream(response: ServerResponse) {
+		connections++;
+		response.writeHead(200, {
+			'Content-Type': 'text/event-stream',
+			'Cache-Control': 'no-cache'
+		});
+		// A native EventSource reconnect is fast; application auth retries retain their real 3s delay.
+		response.write('retry: 100\n: subscribed\n\n');
+		streams.add(response);
+		response.on('close', () => streams.delete(response));
+	}
 	const api = createServer((request, response) => {
 		const url = new URL(request.url ?? '/', 'http://upstream');
 		requests.push({
@@ -128,15 +145,8 @@ export async function startNotificationRecoveryProxy() {
 			csrf: String(request.headers['x-csrf-token'] ?? '')
 		});
 		if (url.pathname === '/api/notifications/stream') {
-			connections++;
-			response.writeHead(200, {
-				'Content-Type': 'text/event-stream',
-				'Cache-Control': 'no-cache'
-			});
-			// A native EventSource reconnect is fast; application auth retries retain their real 3s delay.
-			response.write('retry: 100\n: subscribed\n\n');
-			streams.add(response);
-			response.on('close', () => streams.delete(response));
+			if (unreadAfterInitialSnapshot === null) openStream(response);
+			else pendingFirstStream = response;
 			return;
 		}
 		response.setHeader('Content-Type', 'application/json');
@@ -179,13 +189,27 @@ export async function startNotificationRecoveryProxy() {
 			const data =
 				url.pathname === '/api/notifications'
 					? {
-							items: [{ id: `snapshot-${unread}`, title: 'Synthetic snapshot' }],
+							items: [
+								{
+									id: `snapshot-${unread}`,
+									title: `Synthetic snapshot ${unread}`,
+									created_at: new Date().toISOString()
+								}
+							],
 							unread_count: unread
 						}
 					: { open: workTotal, total: workTotal, dueSoon: 0, overdue: 0, submitted: 0, closed: 0 };
 			const complete = () => send(data);
 			if (holdSnapshots) pendingSnapshots.push(complete);
 			else complete();
+			if (url.pathname === '/api/notifications' && unreadAfterInitialSnapshot !== null) {
+				unread = unreadAfterInitialSnapshot;
+				unreadAfterInitialSnapshot = null;
+				if (pendingFirstStream) {
+					openStream(pendingFirstStream);
+					pendingFirstStream = null;
+				}
+			}
 			return;
 		}
 		if (url.pathname === '/deployment-status') {
@@ -220,8 +244,10 @@ export async function startNotificationRecoveryProxy() {
 	try {
 		await new Promise<void>((resolve, reject) => {
 			api.once('error', reject);
-			api.listen(8081, '127.0.0.1', resolve);
+			api.listen(0, '127.0.0.1', resolve);
 		});
+		const apiAddress = api.address();
+		if (!apiAddress || typeof apiAddress === 'string') throw new Error('Upstream port unavailable');
 		const rendered = await renderProxy('nginx-configs/school-api.conf.template');
 		const reservation = createServer();
 		await new Promise<void>((resolve) => reservation.listen(0, '127.0.0.1', resolve));
@@ -230,7 +256,7 @@ export async function startNotificationRecoveryProxy() {
 			throw new Error('Proxy port unavailable');
 		const proxyPort = reservedAddress.port;
 		await new Promise<void>((resolve) => reservation.close(() => resolve()));
-		// Only the enclosing loopback listener is fixture-owned. These executable blocks are unchanged.
+		// Only the loopback listener and upstream address are fixture-owned.
 		const config = `events {}\nhttp {
 ${block(rendered, 'map $http_origin $allow_origin')}
 ${block(rendered, 'map $http_x_schoolorbit_diagnostic_id $school_diagnostic_id')}
@@ -240,17 +266,15 @@ listen 127.0.0.1:${proxyPort};
 ${block(rendered, 'location = /api/notifications/stream')}
 ${block(rendered, 'location / {\n        proxy_pass http://school_api_http;')}
 }}
-`;
+`.replaceAll('schoolorbit-backend-school:8081', `127.0.0.1:${apiAddress.port}`);
 		await writeFile(path.join(directory, 'nginx.conf'), config);
-		// Container networking maps the production upstream name and port to the synthetic HTTP server.
+		// Host networking lets Nginx proxy to the loopback fixture.
 		await exec('docker', [
 			'create',
 			'--name',
 			container,
 			'--network',
 			'host',
-			'--add-host',
-			'schoolorbit-backend-school:127.0.0.1',
 			'-v',
 			`${directory}:/fixture:ro`,
 			nginxImage,
@@ -300,12 +324,17 @@ ${block(rendered, 'location / {\n        proxy_pass http://school_api_http;')}
 				authStatus = 200;
 				unread = 1;
 				workTotal = 2;
+				unreadAfterInitialSnapshot = null;
+				pendingFirstStream = null;
 				holdSnapshots = false;
 				pendingSnapshots.splice(0);
 			},
 			setState(nextUnread: number, nextWork: number) {
 				unread = nextUnread;
 				workTotal = nextWork;
+			},
+			setUnreadAfterInitialSnapshot(nextUnread: number) {
+				unreadAfterInitialSnapshot = nextUnread;
 			},
 			setAuthStatus(status: number) {
 				authStatus = status;

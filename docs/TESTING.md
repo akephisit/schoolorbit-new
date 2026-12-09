@@ -2096,8 +2096,9 @@ separate required rollout checks.
 
 The notification recovery browser fixture uses real Chromium `EventSource`, the actual central
 notification/work/auth stores and HTTP client, and real Nginx with the rendered School SSE/API
-locations and Origin maps unchanged. From `frontend-school`, with the matching Playwright Chromium
-installed, Docker running, `envsubst` on `PATH`, and local ports 3000/8081 free:
+location directives and Origin maps. The fixture uses an OS-assigned loopback upstream port. From
+`frontend-school`, with the matching Playwright Chromium installed, Docker running, `envsubst` on
+`PATH`, and local port 3000 free:
 
 ```bash
 npx playwright test tests/e2e/notification-recovery-proxy.spec.ts --project=chromium --workers=1
