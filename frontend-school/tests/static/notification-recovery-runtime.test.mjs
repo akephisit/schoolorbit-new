@@ -218,16 +218,46 @@ function harness(options = {}) {
 	};
 }
 
-test('initial SSE open preserves the existing initial read without duplicate catch-up', async (t) => {
-	const h = harness();
+test('first SSE open finds notifications accepted after the initial inbox read', async (t) => {
+	const existing = live('existing', { created_at: new Date(Date.now() - 1000).toISOString() });
+	const missed = live('missed-first-open');
+	let items = [existing];
+	const h = harness({
+		notifications: () => ({ success: true, data: { items, unread_count: items.length } })
+	});
 	t.after(() => h.store.closeSSE());
 	await h.store.fetchNotifications();
+	assert.deepEqual(get(h.store).notifications, [existing], 'the inbox is usable before SSE opens');
+	items = [missed, existing];
+	h.source.open();
 	h.source.open();
 	await flush();
-	assert.equal(h.notificationCalls, 1);
+	assert.deepEqual(get(h.store).notifications, [missed, existing]);
+	assert.equal(get(h.store).unreadCount, 2);
+	assert.equal(h.notificationCalls, 2);
 	assert.equal(h.workCalls, 0);
 	assert.equal(h.authOptions.length, 0);
 	assert.equal(h.timers.size, 0);
+	send(h, missed);
+	await flush();
+	assert.equal(get(h.store).unreadCount, 2);
+	assert.deepEqual(h.toasts, []);
+});
+
+test('a pending pre-subscribe snapshot cannot overwrite the first-open inbox refresh', async (t) => {
+	const initial = deferred();
+	const h = harness({ notifications: (call) => (call === 1 ? initial.promise : undefined) });
+	t.after(() => h.store.closeSSE());
+	const initialRead = h.store.fetchNotifications();
+	h.source.open();
+	await flush();
+	initial.resolve({ success: true, data: { items: [], unread_count: 99 } });
+	assert.equal(await initialRead, false);
+	assert.equal(get(h.store).notifications[0].id, 'missed');
+	assert.equal(get(h.store).unreadCount, 12);
+	assert.equal(h.notificationCalls, 2);
+	assert.equal(h.workCalls, 0);
+	assert.equal(h.authOptions.length, 0);
 });
 
 test('same-identity native reconnect catches up inbox, unread and work after subscribing', async (t) => {
@@ -284,7 +314,9 @@ test('an initial inbox request from before a gap cannot overwrite completed catc
 	assert.equal(await initialRead, false);
 	assert.equal(get(h.store).notifications[0].id, 'missed');
 	assert.equal(get(h.store).unreadCount, 12);
-	assert.equal(h.notificationCalls, 2);
+	assert.equal(h.notificationCalls, 3, 'initial, first-open refresh, and reconnect catch-up');
+	assert.deepEqual(h.authOptions, [{ silent: true, invalidate: true }]);
+	assert.equal(h.workCalls, 1);
 });
 
 test('duplicate open and lag signals coalesce and invalidate a raced snapshot', async (t) => {

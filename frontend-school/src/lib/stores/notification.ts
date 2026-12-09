@@ -217,6 +217,8 @@ function createNotificationStore() {
 		}
 	};
 	let needsReconcile = false;
+	let needsInboxRefreshOnOpen = false;
+	let inboxRequestVersion = 0;
 	let dataGeneration = 0;
 	let lifetimeGeneration = 0;
 	let signalVersion = 0;
@@ -402,7 +404,14 @@ function createNotificationStore() {
 			if (!ownsEventSource(source, generation)) return;
 			console.log('✅ SSE Connected');
 			reconnectDelay = INITIAL_SSE_RECONNECT_DELAY_MS;
-			void reconcileAfterOpen(source, generation);
+			const refreshInbox = needsInboxRefreshOnOpen;
+			needsInboxRefreshOnOpen = false;
+			if (needsReconcile) {
+				void reconcileAfterOpen(source, generation);
+			} else if (refreshInbox) {
+				// A notification accepted before subscription may already have been presented.
+				void notificationStore.fetchNotifications(10, () => ownsEventSource(source, generation));
+			}
 		};
 
 		source.onmessage = (event) => {
@@ -555,6 +564,7 @@ function createNotificationStore() {
 			navigator.serviceWorker.removeEventListener('message', foregroundPush);
 		idle.stop();
 		needsReconcile = false;
+		needsInboxRefreshOnOpen = false;
 		shouldMaintainSSE = false;
 		sseGeneration += 1;
 		clearReconnectTimer();
@@ -586,10 +596,13 @@ function createNotificationStore() {
 		bindIdentity,
 
 		async fetchNotifications(limit = 10, isCurrent: () => boolean = () => true) {
+			if (eventSource?.readyState !== 1) needsInboxRefreshOnOpen = true;
+			const requestVersion = ++inboxRequestVersion;
 			const generation = dataGeneration;
 			const version = signalVersion;
-			const ownsRequest = () =>
-				generation === dataGeneration && version === signalVersion && isCurrent();
+			const ownsInbox = () =>
+				requestVersion === inboxRequestVersion && generation === dataGeneration && isCurrent();
+			const ownsRequest = () => ownsInbox() && version === signalVersion;
 			update((s) => ({ ...s, loading: true }));
 			try {
 				const response = await apiClient.get<ListNotificationsResponse>(
@@ -597,7 +610,7 @@ function createNotificationStore() {
 				);
 
 				if (!ownsRequest()) {
-					if (generation === dataGeneration && isCurrent() && eventSource?.readyState === 1) {
+					if (ownsInbox() && eventSource?.readyState === 1) {
 						markReconcileRequired();
 						void reconcileAfterOpen(eventSource, sseGeneration);
 					}
