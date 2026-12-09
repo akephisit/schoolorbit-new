@@ -222,7 +222,7 @@ function createNotificationStore() {
 	let dataGeneration = 0;
 	let lifetimeGeneration = 0;
 	let signalVersion = 0;
-	let reconcileInFlight: EventSource | null = null;
+	let reconcileInFlight: { source: EventSource; inboxOnly: boolean } | null = null;
 	const idle = createVisibilityIdle({
 		...browserVisibilityDependencies(),
 		onPause: () => {
@@ -339,47 +339,62 @@ function createNotificationStore() {
 	}
 
 	async function reconcileAfterOpen(source: EventSource, generation: number) {
+		const inboxOnly = !needsReconcile;
 		if (
 			!ownsEventSource(source, generation) ||
 			source.readyState !== 1 ||
-			!needsReconcile ||
-			reconcileInFlight === source ||
+			(inboxOnly && !needsInboxRefreshOnOpen) ||
+			(reconcileInFlight?.source === source && (inboxOnly || !reconcileInFlight.inboxOnly)) ||
 			reconnectTimeout !== null
 		)
 			return;
-		reconcileInFlight = source;
+		const attempt = { source, inboxOnly };
+		reconcileInFlight = attempt;
 		const version = signalVersion;
 		const ownsSnapshot = () =>
 			ownsEventSource(source, generation) && source.readyState === 1 && version === signalVersion;
 		try {
-			const { authAPI } = await import('#lib/api/auth.js');
-			if (!ownsEventSource(source, generation)) return;
-			const action = await realtimeAuthRecovery(() =>
-				authAPI.refreshCurrentUser({ silent: true, invalidate: true })
-			);
-			if (!ownsEventSource(source, generation)) return;
-			if (action === 'stop') {
-				closeSSE();
-				return;
-			}
-			if (action === 'reconnect' && ownsSnapshot()) {
+			let recovered: boolean;
+			if (inboxOnly) {
+				// A notification accepted before subscription may already have been presented.
+				recovered = await notificationStore.fetchNotifications(10, ownsSnapshot);
+			} else {
+				const { authAPI } = await import('#lib/api/auth.js');
+				if (!ownsEventSource(source, generation)) return;
+				const action = await realtimeAuthRecovery(() =>
+					authAPI.refreshCurrentUser({ silent: true, invalidate: true })
+				);
+				if (!ownsEventSource(source, generation)) return;
+				if (action === 'stop') {
+					closeSSE();
+					return;
+				}
+				if (action !== 'reconnect' || !ownsSnapshot()) return;
 				const results = await Promise.all([
 					notificationStore.fetchNotifications(10, ownsSnapshot),
 					workStore.refreshSilently({ isCurrent: ownsSnapshot, windowsChanged: true })
 				]);
-				if (ownsSnapshot() && results.every(Boolean)) {
-					needsReconcile = false;
-					reconnectDelay = INITIAL_SSE_RECONNECT_DELAY_MS;
-				}
+				recovered = results.every(Boolean);
+			}
+			if (recovered && ownsSnapshot()) {
+				needsReconcile = false;
+				needsInboxRefreshOnOpen = false;
+				reconnectDelay = INITIAL_SSE_RECONNECT_DELAY_MS;
 			}
 		} catch (error) {
 			console.error('Failed to reconcile notification stream', error);
 		} finally {
-			if (reconcileInFlight === source) reconcileInFlight = null;
-			if (ownsEventSource(source, generation) && source.readyState === 1 && needsReconcile) {
-				scheduleSseTask(generation, () => {
-					void reconcileAfterOpen(source, generation);
-				});
+			if (reconcileInFlight === attempt) {
+				reconcileInFlight = null;
+				if (
+					ownsEventSource(source, generation) &&
+					source.readyState === 1 &&
+					(needsReconcile || needsInboxRefreshOnOpen)
+				) {
+					scheduleSseTask(generation, () => {
+						void reconcileAfterOpen(source, generation);
+					});
+				}
 			}
 		}
 	}
@@ -404,14 +419,7 @@ function createNotificationStore() {
 			if (!ownsEventSource(source, generation)) return;
 			console.log('✅ SSE Connected');
 			reconnectDelay = INITIAL_SSE_RECONNECT_DELAY_MS;
-			const refreshInbox = needsInboxRefreshOnOpen;
-			needsInboxRefreshOnOpen = false;
-			if (needsReconcile) {
-				void reconcileAfterOpen(source, generation);
-			} else if (refreshInbox) {
-				// A notification accepted before subscription may already have been presented.
-				void notificationStore.fetchNotifications(10, () => ownsEventSource(source, generation));
-			}
+			void reconcileAfterOpen(source, generation);
 		};
 
 		source.onmessage = (event) => {

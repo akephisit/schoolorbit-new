@@ -260,6 +260,37 @@ test('a pending pre-subscribe snapshot cannot overwrite the first-open inbox ref
 	assert.equal(h.authOptions.length, 0);
 });
 
+test('a transient first-open inbox failure quietly retries on the same stream', async (t) => {
+	const existing = live('existing', { created_at: new Date(Date.now() - 1000).toISOString() });
+	const missed = live('missed-first-open');
+	const responses = [
+		{ success: true, data: { items: [existing], unread_count: 1 } },
+		{ success: false, error: 'unavailable', status: 503 },
+		{ success: true, data: { items: [missed, existing], unread_count: 2 } }
+	];
+	const h = harness({ notifications: (call) => responses[call - 1] });
+	t.after(() => h.store.closeSSE());
+	await h.store.fetchNotifications();
+	h.source.open();
+	await flush();
+	assert.deepEqual(get(h.store).notifications, [existing]);
+	assert.equal(get(h.store).unreadCount, 1);
+	assert.equal(h.notificationCalls, 2);
+	h.source.open();
+	await flush();
+	assert.equal(h.notificationCalls, 2, 'an open signal cannot bypass the scheduled retry');
+	assert.equal(h.runTimer(), 3000);
+	await flush();
+	assert.deepEqual(get(h.store).notifications, [missed, existing]);
+	assert.equal(get(h.store).unreadCount, 2);
+	assert.equal(h.notificationCalls, 3);
+	assert.equal(h.sources.length, 1);
+	assert.equal(h.workCalls, 0);
+	assert.equal(h.authOptions.length, 0);
+	assert.equal(h.timers.size, 0);
+	assert.deepEqual(h.toasts, []);
+});
+
 test('same-identity native reconnect catches up inbox, unread and work after subscribing', async (t) => {
 	const h = harness();
 	t.after(() => h.store.closeSSE());
@@ -302,21 +333,31 @@ test('explicit lag catches up without replacing the subscribed source', async (t
 
 test('an initial inbox request from before a gap cannot overwrite completed catch-up', async (t) => {
 	const initial = deferred();
-	const h = harness({ notifications: (call) => (call === 1 ? initial.promise : undefined) });
+	const firstOpen = deferred();
+	const responses = [initial.promise, firstOpen.promise];
+	const h = harness({ notifications: (call) => responses[call - 1] });
 	t.after(() => h.store.closeSSE());
 	const initialRead = h.store.fetchNotifications();
 	h.source.open();
 	h.source.error();
 	h.source.open();
 	await flush();
-	assert.equal(get(h.store).unreadCount, 12);
+	assert.equal(
+		get(h.store).unreadCount,
+		12,
+		'reconnect catches up while both earlier reads are pending'
+	);
+	assert.equal(h.notificationCalls, 3, 'initial, first-open refresh, and reconnect catch-up');
+	assert.deepEqual(h.authOptions, [{ silent: true, invalidate: true }]);
+	assert.equal(h.workCalls, 1);
+	firstOpen.resolve({ success: true, data: { items: [], unread_count: 98 } });
+	await flush();
+	assert.equal(get(h.store).unreadCount, 12, 'the first-open snapshot cannot overwrite catch-up');
 	initial.resolve({ success: true, data: { items: [], unread_count: 99 } });
 	assert.equal(await initialRead, false);
 	assert.equal(get(h.store).notifications[0].id, 'missed');
 	assert.equal(get(h.store).unreadCount, 12);
-	assert.equal(h.notificationCalls, 3, 'initial, first-open refresh, and reconnect catch-up');
-	assert.deepEqual(h.authOptions, [{ silent: true, invalidate: true }]);
-	assert.equal(h.workCalls, 1);
+	assert.equal(h.timers.size, 0, 'the stale refresh cannot schedule another retry');
 });
 
 test('duplicate open and lag signals coalesce and invalidate a raced snapshot', async (t) => {
