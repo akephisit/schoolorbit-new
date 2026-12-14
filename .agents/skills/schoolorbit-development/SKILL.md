@@ -22,10 +22,10 @@ start its own delegation. Explanation-only requests do not start implementation 
    from `Consistency decisions and final review`; retain it through implementation and resume.
    Use the approved specification/plan process for architectural work.
 3. Classify the change under `.rules` → `Agent roles and coordination`: routine or high-risk, and
-   the recommended reasoning effort. For high-risk work, or work needing more effort or a more
-   capable model than the session's known setting, recommend the switch and wait for the user's
-   choice before those edits; the skill cannot change the session's model or effort. Routine work
-   continues without a pause.
+   the recommended reasoning effort. When the recommended model or effort exceeds the session's
+   known setting, recommend the switch and wait for the user's choice before those edits. When the
+   setting is unknown, state the recommendation once before xhigh-category edits and then proceed.
+   The skill cannot change the session's model or effort; otherwise work continues without a pause.
 
 ## Implement
 
@@ -84,14 +84,15 @@ run workflows or trigger production operations.
    `.rules` → `Test integrity and legitimate corrections`: record the old/new requirement and
    evidence; independent review, when required, assesses the change and verification checks actual
    outcomes and regression detection.
-4. For a high-risk change, freeze the complete candidate and start a fresh read-only reviewer that
-   did not write it, using the most capable offered model. Give it the requirement, base and
+4. A high-risk change requires independent read-only review before the PR becomes ready. Freeze
+   the complete candidate and start a fresh read-only reviewer subagent that did not write it,
+   using the most capable offered model; a separate session or a human reviewer also qualifies. Give it the requirement, base and
    candidate commit/tree IDs, applicable `.rules` sections and checks already run, not your
    conclusions. Keep the candidate unchanged until the review finishes; the reviewer covers the
    scope in `.rules`, including test and coverage adequacy.
    Self-review and advisor guidance are not independent review. If no independent reviewer is
-   available, report that concrete blocker and keep the PR in draft unless the user explicitly
-   accepts the missing review.
+   available, report that concrete blocker and keep the PR in draft; mark it ready only after the
+   user explicitly accepts the missing review. Other authorized work continues.
 5. Repair failures and blocking findings yourself under `.rules` → `Reports, failure recovery
    and completion`, rerun affected checks and, for high-risk changes, affected review. Investigate
    pre-existing failures rather than treating them as an automatic stopping condition.
@@ -102,7 +103,8 @@ Only the primary agent performs the PR/integration and production workflow defin
 Follow [operations](../../../docs/OPERATIONS.md) for selected production changes and acceptance.
 For ordinary implementation delivery, follow `.rules` → `Reports, failure recovery and completion`
 through eligible integration without asking again for already-authorized actions, unless the user
-or host restricts delivery. Track CI, automatic integration and selected deployment/required
+or host restricts delivery. The first-controller merge-strategy transition in `.rules` is not a
+recurring approval checkpoint. Track CI, automatic integration and selected deployment/required
 acceptance to a verified terminal result.
 
 At a handoff or compaction, retain a short task-state checkpoint in chat/tool state: requested

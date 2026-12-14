@@ -42,7 +42,7 @@ This file is the single authoritative development standard for this repository. 
 
 ### Automatic workflow activation
 
-- Treat ordinary requests to implement, fix, refactor, test or review SchoolOrbit project work as activation of `.agents/skills/schoolorbit-development/SKILL.md`. Load and follow that workflow automatically; do not wait for the user to type `$schoolorbit-development` or `/schoolorbit-development`, select a skill, or repeat a delegation request. Thai and English task requests have the same behavior.
+- Treat ordinary requests to implement, fix, refactor, test or review SchoolOrbit project work as activation of `.agents/skills/schoolorbit-development/SKILL.md`. Load and follow that workflow automatically; do not wait for the user to type `$schoolorbit-development` or `/schoolorbit-development`, select a skill, or repeat the request. Thai and English task requests have the same behavior.
 - If the host does not expose the project skill in its selector, read the local `SKILL.md` directly and execute its workflow with the tools actually available. Do not require a plugin installation or claim that reading a file proves host-level skill discovery. Report a missing workflow file rather than silently substituting another project's instructions.
 - Activation starts work only within the user's request. An explanation or general question remains an answer, not a request to implement, create a branch or open a PR. Implementation requests follow the end-to-end delivery policy below; read-only, local-only, no-push, no-merge and no-deploy restrictions still apply. The workflow is not a background monitor.
 - A delegated agent reads the rules and relevant workflow while retaining its assigned role, paths and permissions; it must not start its own delegation merely because it loaded the workflow. Explicit newer user instructions, read-only/local-only scope and model preferences continue to apply; host requirements take precedence.
@@ -106,14 +106,14 @@ Do not trust sweeping analysis without verifying it against the current tree. In
 - Every worktree owns a distinct branch. Never check out or mutate another session's branch or remove a worktree until its owner is finished and its working tree is clean.
 - For SchoolOrbit development work under the automatic workflow above, this project's standing preference authorizes bounded optional subagent delegation and the required independent review of high-risk changes under `Agent roles and coordination`; do not request separate permission for each assignment or require an explicit skill invocation. The primary agent implements routine work itself; use parallel writers only when independent tasks justify the coordination.
 - Delegation preserves the user's requested outcome and authorization. A read-only review remains read-only; assigning agents does not authorize additional implementation, PR delivery, merge or production operations beyond that scope. Outside this project workflow, follow the user's delegation instructions.
-- Bounded changes use the approved short design in chat and do not create a plan artifact. Large, architectural or data-migrating changes require the approved design/specification and implementation plan described in this file; the high-risk review classification under `Agent roles and coordination` does not by itself require these artifacts; preserve progress with checkpoint commits on their feature branch under the draft workflow below.
+- Bounded changes use the approved short design in chat and do not create a plan artifact. Large, architectural, data-migrating, or security/authorization/tenant-boundary changes require the approved design/specification and implementation plan described in this file; other changes that are high-risk only for independent review under `Agent roles and coordination`, such as rule or skill text edits, do not by themselves require these artifacts; preserve progress with checkpoint commits on their feature branch under the draft workflow below.
 - Before final acceptance, readiness and integration, the primary agent fetches `origin` and checks `git merge-base --is-ancestor origin/main HEAD`. A fresh local `main` alone does not prove that the feature contains latest main. If the feature is behind or diverged, pause any delegated writers and source-mutating tools, obtain their acknowledgements, save their work and require a clean tree before the primary agent merges `origin/main` into the feature branch and resolves semantic conflicts at their owners. Inspect the integrated result, repeat affected review and focused/matrix checks, push the updated candidate and re-establish the latest-main `Pipeline gate`.
 - Verification evidence names the tested Git tree, affected source/configuration/test inputs, and relevant test environment, not just a branch name or commit hash. Reuse a completed result after documentation-only or unrelated-owner changes only after confirming its relevant inputs and environment are unchanged; record that comparison and verify the newly changed scope. After a conflict-free merge from an unchanged base, identical feature and integrated root tree object IDs establish source equality. Do not rerun checks only because the branch or commit hash changed.
 - When the base advances, conflicts are resolved, or the candidate changes, inspect the diff and rerun checks whose relevant inputs or environment changed. Also rerun incomplete or failed required coverage. Changes to the toolchain, dependencies, generators or external test fixtures invalidate affected evidence. GitHub Actions triggered by a push remain separate CI and deployment verification; they do not require duplicating an already-valid local suite immediately before the push.
 - For authorized implementation delivery, push the first meaningful reviewable commit and open/attach one draft PR early, then update that same PR throughout the feature. A draft may precede completed implementation, local verification and final review; record failed, pending and unrun checks honestly. Do not invent empty commits, unrelated scaffolding or new status documents merely to open a PR, and honor local-only or no-push requests.
 - Save and push checkpoints at useful milestones (for example, the API boundary, UI flow or regression coverage), before a risky change, or at a handoff/interruption. Use descriptive commits and inspect staged paths/content before saving; checkpointing does not waive secret, data-preservation or migration rules. Do not wait for the entire feature or rerun the full verification matrix merely to save progress. Record the checkpoint identity, remaining work and actual check status in task/PR state.
 - When delegated writers share the checkout, the primary agent arranges a brief checkpoint barrier: all writers and source-mutating tools pause and acknowledge the pause before staging/committing. Include only the agreed checkpoint paths, preserve other unfinished edits, inspect the staged diff and run `git diff --cached --check`. After the push, notify agents of the new HEAD and resume their assignments. This temporary pause is separate from final review acceptance.
-- Before marking the PR ready, finish the requested implementation, update from main if necessary, reconcile independent review, and pass all applicable local checks under section 11. A checkpoint or passing draft Pipeline gate is not proof of implementation/test completion. Keep incomplete or failing work in draft.
+- Before marking the PR ready, finish the requested implementation, update from main if necessary, reconcile any required or requested independent review, and pass all applicable local checks under section 11. A checkpoint or passing draft Pipeline gate is not proof of implementation/test completion. Keep incomplete or failing work in draft.
 - Feature branches may contain multiple focused or checkpoint commits. Integrate an approved feature into `main` with a merge commit that preserves both parent histories and the feature's commits. Use GitHub's `Create a merge commit` / API `merge_method: merge`; do not squash, rebase or fast-forward the feature into main. This preserves the branch-to-main connection in the commit graph.
 - Repository settings must allow merge commits and disable squash/rebase merges. Main protection must permit merge commits (no required linear history) while retaining PR, latest-main Pipeline gate, up-to-date branch and other existing protections. Verify these settings before the transition PR becomes ready; if administrative access is unavailable, report that blocker and keep it in draft. Follow `docs/OPERATIONS.md` for the first merge while main still has the previous controller.
 - Every change enters `main` through a pull request. Do not push directly to `main` or force-push shared branches. The primary agent owns draft creation, checkpoint pushes and readiness changes within the user's delivery scope; opening a draft does not add merge or deployment authority.
@@ -136,7 +136,7 @@ and higher-priority host requirements still apply.
 
 The user selects the primary session's model and reasoning effort; a skill or agent cannot change
 its own. The routine recommendation for this repository is the most capable model the host offers
-(currently Claude Opus) at high effort. Scale effort to the work:
+(for example Claude Opus in Claude Code) at high effort. Scale effort to the work:
 
 | Work | Recommended effort |
 | --- | --- |
@@ -146,11 +146,11 @@ its own. The routine recommendation for this repository is the most capable mode
 | Transactions, concurrency, idempotency, migration/data preservation, notification transport, realtime races, cross-domain ownership moves | Xhigh |
 | Diagnosis that has concretely stalled at xhigh | Max, for that diagnosis only |
 
-- Before editing high-risk work or work whose recommended effort exceeds the session's known
-  setting, recommend the model/effort switch and wait for the user's choice before those edits;
-  routine work continues without a pause. If the session setting is unknown, state the
-  recommendation once and record it. Higher effort does not replace evidence, required checks or
-  independent review.
+- When the recommended model or effort for the work exceeds the session's known setting,
+  recommend the model/effort switch and wait for the user's choice before those edits. When the
+  session setting is unknown, state the recommendation once before xhigh-category edits and then
+  proceed. Otherwise work continues without a pause. Higher effort does not replace evidence,
+  required checks or independent review.
 - The user may enable an advisor model (for example Claude Code `/advisor`). Advisor guidance is
   advice to the primary agent; it is not independent review and does not replace required checks.
 - For subagents, pass the chosen model/effort through the host's actual spawn controls. Prefer a
@@ -167,9 +167,12 @@ its own. The routine recommendation for this repository is the most capable mode
   deletion or data ownership; transactions, concurrency, idempotency, notification delivery or
   realtime/SSE/Web Push; cross-domain ownership moves or other architectural changes; secrets,
   PDPA, national IDs or logging of personal data; dependency or toolchain upgrades; build,
-  deployment, proxy, Maintenance Mode or CI pipeline; removal or weakening of existing test
-  expectations, snapshots or policy guards; or these rules, the project skill and its metadata or
-  links, the AI entry points and the documentation-policy guards.
+  deployment, proxy, Maintenance Mode or CI pipeline; raw SQL construction, HTML rendering or
+  sanitization, file upload or storage, outbound requests, cryptography, rate limiting or exposure
+  of personal data in responses; removal or weakening of existing test expectations, snapshots or
+  policy guards; or these rules, the project skill and its metadata or links, the AI entry points
+  and the documentation-policy guards. If the classification is uncertain, treat the change as
+  high-risk.
 - The reviewer is a fresh subagent, a separate session or a human who did not write the
   candidate. Give it the user's requirement, the base and candidate commit/tree IDs, the applicable
   `.rules` sections and the checks already run, but not the implementer's conclusions about
@@ -182,8 +185,8 @@ its own. The routine recommendation for this repository is the most capable mode
   review`. The user may still request an independent review for any change.
 - Self-review and advisor guidance never count as independent review. If the host cannot provide
   an independent reviewer for a high-risk change, treat that as a concrete blocker for readiness:
-  report it, keep the PR in draft and continue only with the user's explicit acceptance of the
-  missing review.
+  report it and keep the PR in draft; mark it ready only after the user explicitly accepts the
+  missing review. Other authorized work continues.
 
 #### Optional delegation
 
@@ -220,6 +223,7 @@ its own. The routine recommendation for this repository is the most capable mode
   to evade serialization. Keep compiler job parallelism within the machine's available memory.
   Independent database test jobs use distinct disposable databases; reuse compiled outputs only
   with compatible toolchain, profile and dependency state.
+- Run focused checks only while their relevant source/configuration inputs are stable.
 - Wait for every writer and source-mutating tool to finish before freezing the candidate for
   independent review, and keep its inputs unchanged until the review finishes. Source changes
   invalidate affected review/test results; freeze again and rerun affected checks. Review must

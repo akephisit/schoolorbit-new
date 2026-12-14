@@ -32,7 +32,8 @@ updating a ready PR. The commands below are recipes for the affected owners and 
 Open a draft after the first meaningful commit and use checkpoint commits to preserve progress
 under [the Git workflow](../.rules#git-branches-worktrees-and-integration). Drafts may contain
 incomplete or unverified work with accurate status; saving a checkpoint does not require rerunning
-the full matrix. Before ready status, complete the applicable checks and independent review.
+the full matrix. Before ready status, complete the applicable checks and any required or
+requested independent review.
 When delegated writers share the checkout, the primary agent pauses them before staging a
 checkpoint and resumes them after the push; a candidate under independent review stays frozen.
 `./scripts/pipeline verify --scope documentation` selects the documentation suite; a comma-separated
@@ -241,9 +242,9 @@ update does not appear. File/metadata and instruction-policy checks prove packag
 presence/consistency of required instructions; they do not prove live discovery, model selection,
 agent isolation or autonomous completion.
 
-Workflow and rule changes are high-risk: have an independent reviewer inspect the complete
-candidate against [reports, recovery and completion](../.rules#reports-failure-recovery-and-completion)
-and run the owning documentation-policy suite. When exercising a feature workflow, check that a
+Workflow and rule changes are high-risk: the implementer runs the owning documentation-policy
+suite, and an independent reviewer inspects the complete candidate against
+[reports, recovery and completion](../.rules#reports-failure-recovery-and-completion). When exercising a feature workflow, check that a
 failed check returns to the primary agent's repair loop, high-risk changes receive independent
 review before ready status, a bounded pre-existing required failure is diagnosed and repaired, and
 ready status is followed through automatic merge and selected acceptance. A genuine access/scope

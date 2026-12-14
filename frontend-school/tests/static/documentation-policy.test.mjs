@@ -193,15 +193,38 @@ test('project skill is exposed to Claude Code through a tracked symbolic link', 
 	assert.ok((await lstat(link)).isSymbolicLink(), 'Claude skill entry must be a symbolic link');
 	assert.equal(await readlink(link), '../../.agents/skills/schoolorbit-development');
 	assert.equal(await realpath(link), await realpath(skillRoot));
+	const ignored = async (relativePath) => {
+		try {
+			await execFileAsync('git', ['check-ignore', '-q', '--no-index', relativePath], {
+				cwd: repoRoot
+			});
+			return true;
+		} catch (error) {
+			if (error.code === 1) return false;
+			throw error;
+		}
+	};
+	assert.equal(await ignored('.claude/skills/schoolorbit-development'), false);
+	for (const localPath of [
+		'.claude/settings.local.json',
+		'.claude/skills/personal/SKILL.md',
+		'frontend-school/.claude/settings.local.json',
+		'backend-school/crates/example/.claude/settings.local.json'
+	]) {
+		assert.equal(await ignored(localPath), true, `${localPath} must stay ignored`);
+	}
 });
 
 test('primary agent implements and high-risk changes keep independent review', async () => {
-	const [rules, skill, metadataSource, testing] = await Promise.all([
+	const [rules, skill, metadataSource, testing, claude, agents] = await Promise.all([
 		readFile(path.join(repoRoot, '.rules'), 'utf8'),
 		readFile(path.join(skillRoot, 'SKILL.md'), 'utf8'),
 		readFile(path.join(skillRoot, 'agents/openai.yaml'), 'utf8'),
-		readFile(path.join(repoRoot, 'docs/TESTING.md'), 'utf8')
+		readFile(path.join(repoRoot, 'docs/TESTING.md'), 'utf8'),
+		readFile(path.join(repoRoot, 'CLAUDE.md'), 'utf8'),
+		readFile(path.join(repoRoot, 'AGENTS.md'), 'utf8')
 	]);
+	const defaultPrompt = parseYaml(metadataSource).interface.default_prompt;
 	const coordination = requiredSection(
 		rules,
 		'### Agent roles and coordination',
@@ -209,67 +232,82 @@ test('primary agent implements and high-risk changes keep independent review', a
 	);
 	// The approved policy replaces mandatory per-task writer/Reviewer/QA delegation; these are
 	// instruction guards, not proof that a host ran separate agents.
-	assert.match(coordination, /makes routine implementation\s+edits itself/);
-	assert.match(coordination, /a separate writer is not required/);
-	assert.match(coordination, /Subagents are optional children/);
-	assert.match(coordination, /Explanatory\/read-only questions do not create implementation work/);
-	assert.match(
-		coordination,
-		/Explicit newer user instructions\s+and higher-priority host requirements still apply/
-	);
-	assert.match(coordination, /High-risk changes require an independent read-only review/);
-	assert.match(
-		coordination,
-		/fresh subagent, a separate session or a human who did not write the\s+candidate/
-	);
-	assert.match(coordination, /but not the implementer's conclusions/);
-	assert.match(coordination, /Self-review and advisor guidance never count as independent review/);
-	assert.match(coordination, /cannot change\s+its own/);
-	assert.match(coordination, /Do not create a Backend writer for frontend-only work/);
-	assert.match(
-		coordination,
-		/only for independently useful outcomes with an agreed interface and disjoint\s+files/
-	);
-	assert.match(
-		coordination,
-		/keep the PR in draft and continue only with the user's explicit acceptance/
-	);
-	assert.match(coordination, /recommend the model\/effort switch and wait for the user's choice/);
-	assert.match(
-		coordination,
-		/They never open\/update\s+PRs, merge, run workflows or trigger production operations/
-	);
-	assert.match(
-		coordination,
-		/adequacy\s+of tests and coverage against the requirement and acceptance criteria/
-	);
-	assert.match(coordination, /keep its inputs unchanged until the review finishes/);
 	for (const boundary of [
-		/authentication,\s+sessions,\s+cookies,\s+CSRF\/CORS/,
-		/permissions\s+or\s+resource\s+authorization/,
-		/tenant\s+isolation,\s+tenant\s+provisioning/,
-		/schema,\s+migration,\s+backfill,\s+deletion\s+or\s+data\s+ownership/,
-		/transactions,\s+concurrency,\s+idempotency,\s+notification\s+delivery/,
-		/secrets,\s+PDPA,\s+national\s+IDs/,
-		/dependency\s+or\s+toolchain\s+upgrades/,
-		/public\s+or\s+generated\s+API\/permission\s+contracts/,
-		/removal or weakening of existing test\s+expectations, snapshots or policy guards/,
-		/these\s+rules,\s+the\s+project\s+skill/
+		/makes routine implementation\s+edits itself/,
+		/a separate writer is not required/,
+		/Subagents are optional children/,
+		/Explanatory\/read-only questions do not create implementation work/,
+		/Explicit newer user instructions\s+and higher-priority host requirements still apply/,
+		/High-risk changes require an independent read-only review of the complete candidate diff before\s+the PR becomes ready/,
+		/fresh subagent, a separate session or a human who did not write the\s+candidate/,
+		/but not the implementer's conclusions/,
+		/Self-review and advisor guidance never count as independent review/,
+		/cannot change\s+its own/,
+		/Do not create a Backend writer for frontend-only work/,
+		/only for independently useful outcomes with an agreed interface and disjoint\s+files/,
+		/keep the PR in draft; mark it ready only after the user explicitly accepts the\s+missing review/,
+		/exceeds the session's known setting,\s+recommend the model\/effort switch and wait for the user's choice/,
+		/They never open\/update\s+PRs, merge, run workflows or trigger production operations/,
+		/adequacy\s+of tests and coverage against the requirement and acceptance criteria/,
+		/keep its inputs unchanged until the review finishes/,
+		/If the classification is uncertain, treat the change as\s+high-risk/
 	]) {
 		assert.match(coordination, boundary);
 	}
-	for (const source of [
-		rules,
-		skill,
-		parseYaml(metadataSource).interface.default_prompt,
-		testing
+	for (const category of [
+		/authentication,\s+sessions,\s+cookies,\s+CSRF\/CORS/,
+		/permissions\s+or\s+resource\s+authorization/,
+		/tenant\s+isolation,\s+tenant\s+provisioning\s+or\s+the\s+Admin\s+control\s+plane/,
+		/public\s+or\s+generated\s+API\/permission\s+contracts/,
+		/schema,\s+migration,\s+backfill,\s+deletion\s+or\s+data\s+ownership/,
+		/transactions,\s+concurrency,\s+idempotency,\s+notification\s+delivery\s+or\s+realtime\/SSE\/Web\s+Push/,
+		/cross-domain\s+ownership\s+moves\s+or\s+other\s+architectural\s+changes/,
+		/secrets,\s+PDPA,\s+national\s+IDs\s+or\s+logging\s+of\s+personal\s+data/,
+		/dependency\s+or\s+toolchain\s+upgrades/,
+		/build,\s+deployment,\s+proxy,\s+Maintenance\s+Mode\s+or\s+CI\s+pipeline/,
+		/raw\s+SQL\s+construction,\s+HTML\s+rendering\s+or\s+sanitization,\s+file\s+upload\s+or\s+storage,\s+outbound\s+requests,\s+cryptography,\s+rate\s+limiting\s+or\s+exposure\s+of\s+personal\s+data/,
+		/removal\s+or\s+weakening\s+of\s+existing\s+test\s+expectations,\s+snapshots\s+or\s+policy\s+guards/,
+		/these\s+rules,\s+the\s+project\s+skill\s+and\s+its\s+metadata\s+or\s+links,\s+the\s+AI\s+entry\s+points\s+and\s+the\s+documentation-policy\s+guards/
 	]) {
-		assert.match(source, /independent\s+(?:read-only\s+)?review/i);
-		assert.match(source, /concrete\s+blocker/);
+		assert.match(coordination, category);
+	}
+	assert.match(
+		skill,
+		/A high-risk change requires independent read-only review before the PR becomes ready/
+	);
+	assert.match(
+		skill,
+		/keep the PR in draft; mark it ready only after the\s+user explicitly accepts the missing review/
+	);
+	assert.match(
+		defaultPrompt,
+		/require independent read-only review of the frozen candidate before the PR becomes ready/
+	);
+	assert.match(
+		defaultPrompt,
+		/keep the PR in draft until the user explicitly accepts the missing review/
+	);
+	assert.match(
+		testing,
+		/High-risk changes defined there require a fresh read-only independent review/
+	);
+	for (const entryPoint of [claude, agents]) {
+		assert.match(
+			entryPoint,
+			/automatically follow the \[project development workflow\]\(\.\/\.agents\/skills\/schoolorbit-development\/SKILL\.md\)/
+		);
+	}
+	for (const source of [rules, skill, defaultPrompt, testing, claude, agents]) {
+		assert.match(source, /concrete\s+blocker|\.rules/);
 		assert.doesNotMatch(
 			source,
-			/(?:Every implementation(?: task)?, however small, (?:uses|has) a|Senior does not write tracked|separate delegated writer)/,
-			'entry points must not restore mandatory per-task writer delegation'
+			/(?:\bSenior\b|\bCoordinator\b|QA\/Verifier|gpt-6\.\d|spawn_agent|never edits|delegate every edit|regardless of size|however small|separate delegated writer)/,
+			'entry points must not restore the retired mandatory team workflow'
+		);
+		assert.doesNotMatch(
+			source,
+			/(?:independent review is optional|Optionally[^.]*high-risk|high-risk[^.]*(?:unless|except)[^.]*(?:small|trivial|minor))/i,
+			'entry points must not make the high-risk independent review optional or size-based'
 		);
 	}
 });
