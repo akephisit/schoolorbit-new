@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { access, readFile } from 'node:fs/promises';
+import { access, lstat, readFile, readlink, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -180,7 +180,14 @@ test('project skill invocation metadata has valid types and references the skill
 	}
 });
 
-test('every implementation delegates edits and keeps independent acceptance', async () => {
+test('Claude Code discovers the project skill through a symbolic link', async () => {
+	const link = path.join(repoRoot, '.claude/skills/schoolorbit-development');
+	assert.ok((await lstat(link)).isSymbolicLink(), 'Claude skill entry must be a symbolic link');
+	assert.equal(await readlink(link), '../../.agents/skills/schoolorbit-development');
+	assert.equal(await realpath(link), await realpath(skillRoot));
+});
+
+test('primary agent implements and high-risk changes keep independent review', async () => {
 	const [rules, skill, metadataSource, testing] = await Promise.all([
 		readFile(path.join(repoRoot, '.rules'), 'utf8'),
 		readFile(path.join(skillRoot, 'SKILL.md'), 'utf8'),
@@ -192,41 +199,44 @@ test('every implementation delegates edits and keeps independent acceptance', as
 		'### Agent roles and coordination',
 		'### Reports, failure recovery and completion'
 	);
-	// The approved policy replaces the obsolete trivial-inline exception; these are
+	// The approved policy replaces mandatory per-task writer/Reviewer/QA delegation; these are
 	// instruction guards, not proof that a host ran separate agents.
-	assert.match(coordination, /Every implementation task, however small/);
-	assert.match(coordination, /separate delegated writer/);
-	assert.match(coordination, /separate read-only Reviewer and a separate QA\/Verifier/);
-	assert.match(coordination, /neither of whom wrote the candidate/);
-	assert.match(coordination, /includes text, documentation, workflow and test edits/);
+	assert.match(coordination, /makes routine implementation\s+edits itself/);
+	assert.match(coordination, /a separate writer is not required/);
+	assert.match(coordination, /Subagents are optional children/);
+	assert.match(coordination, /Explanatory\/read-only questions do not create implementation work/);
 	assert.match(
 		coordination,
-		/Senior does not write tracked\s+source, configuration, tests or documentation/
+		/Explicit newer user instructions\s+and higher-priority host requirements still apply/
 	);
-	assert.match(coordination, /including workflow changes and failure repairs/);
-	assert.match(coordination, /Explanatory\/read-only questions do not need writers/);
-	assert.match(
-		coordination,
-		/Explicit newer user instructions and higher-priority host requirements/
-	);
-	assert.match(coordination, /subagents\s+are unavailable, report the concrete blocker/);
-	assert.match(coordination, /never silently substitute inline roles/);
-	assert.match(coordination, /Senior \+ one relevant writer/);
-	assert.match(coordination, /then Senior \+ Reviewer \+ QA\/Verifier/);
-	assert.match(coordination, /do not create a Backend writer for frontend-only work/);
-	assert.match(coordination, /proportional checks/);
+	assert.match(coordination, /High-risk changes require an independent read-only review/);
+	assert.match(coordination, /fresh subagent that did not write the candidate/);
+	assert.match(coordination, /but not the implementer's conclusions/);
+	assert.match(coordination, /Self-review and advisor guidance never count as independent review/);
+	assert.match(coordination, /cannot change\s+its own/);
+	assert.match(coordination, /Do not create a Backend writer for frontend-only work/);
+	for (const boundary of [
+		/authentication, permissions or resource\s+authorization/,
+		/tenant isolation/,
+		/schema, migration, backfill, deletion or data ownership/,
+		/transactions, concurrency, idempotency or notification delivery/,
+		/secrets, PDPA, national IDs/,
+		/these rules and the\s+project skill/
+	]) {
+		assert.match(coordination, boundary);
+	}
 	for (const source of [
 		rules,
 		skill,
 		parseYaml(metadataSource).interface.default_prompt,
 		testing
 	]) {
-		assert.match(source, /delegated writer/);
-		assert.match(source, /concrete blocker/);
+		assert.match(source, /independent\s+(?:read-only\s+)?review/i);
+		assert.match(source, /concrete\s+blocker/);
 		assert.doesNotMatch(
 			source,
-			/(?:may (?:write|implement) inline|carry out the roles inline|explicit inline exceptions|Only trivial text\/mechanical edits|nontrivial changes still receive)/i,
-			'entry points must not restore size-based or unavailable-subagent inline exceptions'
+			/(?:Every implementation(?: task)?, however small, (?:uses|has) a|Senior does not write tracked|separate delegated writer)/,
+			'entry points must not restore mandatory per-task writer delegation'
 		);
 	}
 });
@@ -243,15 +253,15 @@ test('development workflow checks feature ancestry and coordinates latest-main i
 		'### Agent roles and coordination'
 	);
 	assert.match(integration, /Before final acceptance, readiness and integration/);
-	assert.match(integration, /Senior fetches `origin`/);
+	assert.match(integration, /primary agent fetches `origin`/);
 	assert.match(integration, /git merge-base --is-ancestor origin\/main HEAD/);
 	assert.match(integration, /fresh local `main` alone does not prove/);
 	assert.match(
 		integration,
-		/pause writers[\s\S]*acknowledgements[\s\S]*save their work[\s\S]*clean tree/
+		/pause any delegated writers[\s\S]*acknowledgements[\s\S]*save their work[\s\S]*clean tree/
 	);
-	assert.match(integration, /Senior merges `origin\/main` into the feature branch/);
-	assert.match(integration, /semantic conflict resolution to a writer/);
+	assert.match(integration, /primary agent merges `origin\/main` into the feature branch/);
+	assert.match(integration, /resolves semantic conflicts at their owners/);
 	assert.match(integration, /repeat affected review and focused\/matrix checks/);
 	assert.match(
 		integration,
@@ -301,18 +311,18 @@ test('test integrity permits evidenced corrections while preserving regression c
 		/environment\/fixture defect/,
 		/Retain equivalent-or-stronger coverage/,
 		/implementation-detail checks to the observable contract/,
-		/writer records the old and new requirement/,
+		/implementer records the old and new requirement/,
 		/expectation, fixture or snapshot change is valid/,
 		/reproducer and before\/after evidence where feasible/,
 		/PR[\s\S]*approved policy intentionally changed/,
-		/Reviewer independently assesses test changes/,
-		/QA checks actual outcomes and regression detection/,
+		/Independent review, when required or requested, assesses test changes/,
+		/Verification checks actual outcomes and regression detection/,
 		/Never remove cases, weaken assertions, disable\/skip required checks, blindly bless snapshots, add retries or narrow coverage merely to get green/
 	]) {
 		assert.match(integrity, boundary);
 	}
 	assert.match(skill, /Test integrity and legitimate corrections/);
-	assert.match(skill, /Reviewer independently assesses changes and QA checks actual/);
+	assert.match(skill, /independent review, when required, assesses the change and verification checks actual/);
 	assert.match(testing, /test-integrity-and-legitimate-corrections/);
 	assert.match(
 		testing,
@@ -333,19 +343,20 @@ test('development workflow routes reports through recovery and verified delivery
 	);
 	// These guards check instruction boundaries, not live agent behavior or delivery success.
 	for (const boundary of [
-		/Child reports are handoffs to the Senior/,
+		/Subagent reports are handoffs to the primary agent/,
 		/failed required check or blocking review finding starts a repair loop/,
-		/Senior, who diagnoses the issue and assigns the correction to the responsible writer/,
-		/reassign the correction when diagnosis stalls/,
-		/do not repeat guesses\s+or let the Senior silently edit files itself/,
-		/QA never fixes source; Reviewer acceptance and\s+QA acceptance remain separate/,
+		/primary agent\s+diagnoses the cause, fixes it at its authoritative owner/,
+		/obtains affected independent review again/,
+		/recommend a more capable model when diagnosis stalls; do not repeat\s+guesses/,
+		/Reviewers never fix source; review acceptance stays separate from the implementer/,
 		/A failure existing on main is not by itself a reason to stop/,
 		/A draft PR[^.]*is not a stopping condition/,
 		/Ordinary implementation requests include PR delivery and eligible trusted-team integration/,
 		/track CI and automatic merge to a verified terminal result/,
 		/Do not invent a deployment when the planner selects none/,
 		/concise user-facing summary/,
-		/actual model\/reasoning settings or fallbacks/,
+		/actual model\/reasoning settings or fallbacks used and which subagents ran/,
+		/whether\s+independent review ran/,
 		/known causes and resolutions/,
 		/remaining blockers, limitations or work/,
 		/blocked handoff must not claim the task is complete/
@@ -353,7 +364,7 @@ test('development workflow routes reports through recovery and verified delivery
 		assert.match(completion, boundary);
 	}
 	assert.match(skill, /Reports, failure recovery\s+and completion/);
-	assert.match(skill, /Both report to the\s+Senior/);
+	assert.match(skill, /Repair failures and blocking findings yourself/);
 	assert.match(testing, /\.\.\/\.rules#reports-failure-recovery-and-completion/);
 	assert.match(testing, /Static checks alone do not establish\s+that these scenarios ran/);
 });

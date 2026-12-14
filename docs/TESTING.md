@@ -21,10 +21,10 @@ include `process.versions.node`, so mixing cached patch versions must fail prefl
 change with the deployment workflow-consumer guard and pipeline policy fixtures; retain the full
 version in artifact/tooling identities. Do not repair mismatches by dropping it from the hash.
 
-Before final acceptance, readiness and integration, the Senior fetches `origin` and checks
+Before final acceptance, readiness and integration, the primary agent fetches `origin` and checks
 `git merge-base --is-ancestor origin/main HEAD`; updating local `main` alone is insufficient.
-If behind/diverged, pause/save writers and require a clean tree before the Senior merges
-`origin/main`; a delegated writer resolves semantic conflicts. Inspect the integrated result,
+If behind/diverged, pause/save any delegated writers and require a clean tree before merging
+`origin/main` and resolving semantic conflicts at their owners. Inspect the integrated result,
 repeat affected checks/review, push and re-establish the latest-main `Pipeline gate`. Repeat
 if another feature merges; do not blindly update the branch on GitHub or bypass protection.
 Select checks using [the verification scope policy](../.rules#11-verification-matrix) before opening or
@@ -33,8 +33,8 @@ Open a draft after the first meaningful commit and use checkpoint commits to pre
 under [the Git workflow](../.rules#git-branches-worktrees-and-integration). Drafts may contain
 incomplete or unverified work with accurate status; saving a checkpoint does not require rerunning
 the full matrix. Before ready status, complete the applicable checks and independent review.
-In a shared checkout, the Senior pauses all writers/tools before staging a checkpoint and resumes
-them after the push; the final review/QA candidate remains frozen until both reports finish.
+When delegated writers share the checkout, the primary agent pauses them before staging a
+checkpoint and resumes them after the push; a candidate under independent review stays frozen.
 `./scripts/pipeline verify --scope documentation` selects the documentation suite; a comma-separated
 list such as `contracts,frontend-school` selects whole owner suites. Use the focused package,
 service/filter and browser commands below for bounded work. `--scope auto` conservatively selects
@@ -208,62 +208,55 @@ pipeline or production latency measurements.
 ## Every Change
 
 The repository-owned [development skill](../.agents/skills/schoolorbit-development/SKILL.md)
-is discovered from `.agents/skills/` by supported Codex hosts. Ordinary SchoolOrbit work requests
-automatically use it through `AGENTS.md` and [the activation policy](../.rules#automatic-workflow-activation);
-typing `$schoolorbit-development` is an optional shortcut, not a prerequisite. If a host does not
+is discovered from `.agents/skills/` by supported Codex hosts and from the
+`.claude/skills/schoolorbit-development` symbolic link by Claude Code. Ordinary SchoolOrbit work
+requests automatically use it through `AGENTS.md`, `CLAUDE.md` and
+[the activation policy](../.rules#automatic-workflow-activation); typing `$schoolorbit-development`
+or `/schoolorbit-development` is an optional shortcut, not a prerequisite. If a host does not
 surface the skill, the agent reads its local file and follows the workflow with available tools.
-Bounded delegation follows [the coordination rules](../.rules#agent-roles-and-coordination).
-Every implementation, however small, has a Senior, delegated writer, separate read-only Reviewer
-and separate QA/Verifier, including text, documentation, workflow and tests. The Senior reads,
-analyzes, diagnoses and owns Git without writing tracked source/configuration/tests/docs or taking
-over repairs. Scale checks and model effort to impact; trivial text needs no pointless tests.
-Unavailable subagents are a concrete blocker, not inline independent roles. Explicit newer user
-instructions and higher-priority host requirements still apply. Questions do not authorize
-implementation or PR creation, and read-only work needs no writer. Children retain assigned roles.
 
-The primary session is the Senior/Coordinator. A full-stack task normally uses Frontend and
-Backend implementation roles, then independent Reviewer and QA/Verifier roles for the integrated
-candidate. Use Senior + one relevant writer for a single-owner change, then Senior + Reviewer +
-QA; no irrelevant Backend writer or simultaneous full roster is required.
-Model/reasoning defaults and escalation belong to the coordination rules above; use
-the host's real spawn controls and report requested/confirmed settings or fallbacks. The skill
-cannot switch the primary session's model or enable unsupported model overrides.
+The primary session analyzes, implements, verifies and delivers the work itself, including text,
+documentation, workflow and tests. Subagents are optional under
+[the coordination rules](../.rules#agent-roles-and-coordination): a read-only Explorer, parallel
+writers for independent outcomes with disjoint files, or a Data/Migration or Pipeline specialist.
+High-risk changes defined there require a fresh read-only independent review of the frozen
+candidate; self-review and advisor guidance do not count, and an unavailable reviewer is a
+concrete blocker for readiness unless the user explicitly accepts the missing review. Model and
+effort recommendations belong to the coordination rules; the skill cannot switch the session's
+model or effort. Questions do not authorize implementation or PR creation.
 
-One coordinated feature team normally shares one feature branch/checkout with non-overlapping
-file ownership. The Senior alone manages its Git state and serializes shared generators and
+When writers are delegated, they share one feature branch/checkout with non-overlapping file
+ownership. The primary agent alone manages Git state and serializes shared generators and
 dependency changes. Reuse the existing compatible Rust target with one Cargo owner at a time;
 never create per-agent targets/caches merely to parallelize Rust verification. Concurrent distinct
 features need distinct branches/checkouts; a single checkout cannot hold two branches simultaneously.
 Use worktrees for actual concurrent editing needs, or serialize feature-writing phases when one
-checkout is requested. A single feature team shares its branch and assigned files.
-Freeze all writers before final Reviewer/QA checks. Isolation exceptions and resource limits belong
-to the coordination rules above.
+checkout is requested.
 
 For a skill-instruction-only change, run
 `node --test frontend-school/tests/static/documentation-policy.test.mjs`. If executable behavior
 also changes, select its checks under `.rules` section 11. Verify the skill appears in the
-target host's skill selector after checkout refresh; Codex detects skill changes automatically,
-and restarting it is the documented fallback when an update does not appear. File/metadata and
-instruction-policy checks prove packaging and the presence/consistency of required instructions;
-they do not prove live discovery, model selection, agent isolation or autonomous completion.
+target host's skill selector after checkout refresh; restarting the host is the fallback when an
+update does not appear. File/metadata and instruction-policy checks prove packaging and the
+presence/consistency of required instructions; they do not prove live discovery, model selection,
+agent isolation or autonomous completion.
 
-For workflow changes, have the independent Reviewer inspect the complete candidate against
-[reports, recovery and completion](../.rules#reports-failure-recovery-and-completion), and QA run
-the owning documentation-policy suite. Inspect actual task handoffs and delivery results separately.
-When exercising a feature workflow, check that every implementation uses a delegated writer and
-separate review/QA; child failures reach the Senior for diagnosis and return to the writer without
-Senior/QA source edits; a bounded pre-existing required failure
-is diagnosed and repaired; and ready status is followed through automatic merge and selected
-acceptance. A genuine access/scope blocker should produce an explicit blocked handoff. Verify the
-Senior's final chat/PR summary includes the outcome, roles/settings, encountered problems and
-resolutions, actual checks, delivery status and limitations. Static checks alone do not establish
+Workflow and rule changes are high-risk: have an independent reviewer inspect the complete
+candidate against [reports, recovery and completion](../.rules#reports-failure-recovery-and-completion)
+and run the owning documentation-policy suite. When exercising a feature workflow, check that a
+failed check returns to the primary agent's repair loop, high-risk changes receive independent
+review before ready status, a bounded pre-existing required failure is diagnosed and repaired, and
+ready status is followed through automatic merge and selected acceptance. A genuine access/scope
+blocker should produce an explicit blocked handoff. Verify the final chat/PR summary includes the
+outcome, model/effort and subagents used, review status, encountered problems and resolutions,
+actual checks, delivery status and limitations. Static checks alone do not establish
 that these scenarios ran; do not invent failures or production changes just to rehearse them.
 
 For changes to existing tests, follow [test integrity](../.rules#test-integrity-and-legitimate-corrections).
 Record the old/new requirement, reason and reproducer/before-after evidence where feasible; an
 approved workflow-policy change can legitimately replace an obsolete guard. Retain equivalent-or-
-stronger coverage. The Reviewer independently assesses that rationale; QA checks actual outcomes
-and regression detection. An unchanged-behavior regression needs a production-cause fix, while an
+stronger coverage. Independent review, when required, assesses that rationale; verification
+checks actual outcomes and regression detection. An unchanged-behavior regression needs a production-cause fix, while an
 evidenced faulty/brittle test or environment/fixture defect may need a justified test correction.
 Never weaken coverage, skip required checks or blindly bless snapshots merely to get green.
 

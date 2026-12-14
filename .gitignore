@@ -4,7 +4,8 @@ target/
 **/*.rs.bk
 *.pdb
 
-.claude
+.claude/*
+!.claude/skills/
 .worktrees/
 
 # Node
