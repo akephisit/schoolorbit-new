@@ -255,9 +255,9 @@ that these scenarios ran; do not invent failures or production changes just to r
 For changes to existing tests, follow [test integrity](../.rules#test-integrity-and-legitimate-corrections).
 Record the old/new requirement, reason and reproducer/before-after evidence where feasible; an
 approved workflow-policy change can legitimately replace an obsolete guard. Retain equivalent-or-
-stronger coverage. Independent review, when required, assesses that rationale; verification
-checks actual outcomes and regression detection. An unchanged-behavior regression needs a production-cause fix, while an
-evidenced faulty/brittle test or environment/fixture defect may need a justified test correction.
+stronger coverage. Independent review, when required or requested, assesses that rationale;
+verification checks actual outcomes and regression detection. An unchanged-behavior regression
+needs a production-cause fix, while an evidenced faulty/brittle test or environment/fixture defect may need a justified test correction.
 Never weaken coverage, skip required checks or blindly bless snapshots merely to get green.
 
 From the repository root:

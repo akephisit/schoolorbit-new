@@ -180,8 +180,16 @@ test('project skill invocation metadata has valid types and references the skill
 	}
 });
 
-test('Claude Code discovers the project skill through a symbolic link', async () => {
+test('project skill is exposed to Claude Code through a tracked symbolic link', async () => {
 	const link = path.join(repoRoot, '.claude/skills/schoolorbit-development');
+	// Fails on checkouts without symlink support (for example Windows with core.symlinks=false).
+	await execFileAsync(
+		'git',
+		['ls-files', '--error-unmatch', '.claude/skills/schoolorbit-development'],
+		{
+			cwd: repoRoot
+		}
+	);
 	assert.ok((await lstat(link)).isSymbolicLink(), 'Claude skill entry must be a symbolic link');
 	assert.equal(await readlink(link), '../../.agents/skills/schoolorbit-development');
 	assert.equal(await realpath(link), await realpath(skillRoot));
@@ -210,18 +218,43 @@ test('primary agent implements and high-risk changes keep independent review', a
 		/Explicit newer user instructions\s+and higher-priority host requirements still apply/
 	);
 	assert.match(coordination, /High-risk changes require an independent read-only review/);
-	assert.match(coordination, /fresh subagent that did not write the candidate/);
+	assert.match(
+		coordination,
+		/fresh subagent, a separate session or a human who did not write the\s+candidate/
+	);
 	assert.match(coordination, /but not the implementer's conclusions/);
 	assert.match(coordination, /Self-review and advisor guidance never count as independent review/);
 	assert.match(coordination, /cannot change\s+its own/);
 	assert.match(coordination, /Do not create a Backend writer for frontend-only work/);
+	assert.match(
+		coordination,
+		/only for independently useful outcomes with an agreed interface and disjoint\s+files/
+	);
+	assert.match(
+		coordination,
+		/keep the PR in draft and continue only with the user's explicit acceptance/
+	);
+	assert.match(coordination, /recommend the model\/effort switch and wait for the user's choice/);
+	assert.match(
+		coordination,
+		/They never open\/update\s+PRs, merge, run workflows or trigger production operations/
+	);
+	assert.match(
+		coordination,
+		/adequacy\s+of tests and coverage against the requirement and acceptance criteria/
+	);
+	assert.match(coordination, /keep its inputs unchanged until the review finishes/);
 	for (const boundary of [
-		/authentication, permissions or resource\s+authorization/,
-		/tenant isolation/,
-		/schema, migration, backfill, deletion or data ownership/,
-		/transactions, concurrency, idempotency or notification delivery/,
-		/secrets, PDPA, national IDs/,
-		/these rules and the\s+project skill/
+		/authentication,\s+sessions,\s+cookies,\s+CSRF\/CORS/,
+		/permissions\s+or\s+resource\s+authorization/,
+		/tenant\s+isolation,\s+tenant\s+provisioning/,
+		/schema,\s+migration,\s+backfill,\s+deletion\s+or\s+data\s+ownership/,
+		/transactions,\s+concurrency,\s+idempotency,\s+notification\s+delivery/,
+		/secrets,\s+PDPA,\s+national\s+IDs/,
+		/dependency\s+or\s+toolchain\s+upgrades/,
+		/public\s+or\s+generated\s+API\/permission\s+contracts/,
+		/removal or weakening of existing test\s+expectations, snapshots or policy guards/,
+		/these\s+rules,\s+the\s+project\s+skill/
 	]) {
 		assert.match(coordination, boundary);
 	}
@@ -322,7 +355,10 @@ test('test integrity permits evidenced corrections while preserving regression c
 		assert.match(integrity, boundary);
 	}
 	assert.match(skill, /Test integrity and legitimate corrections/);
-	assert.match(skill, /independent review, when required, assesses the change and verification checks actual/);
+	assert.match(
+		skill,
+		/independent review, when required, assesses the change and verification checks actual/
+	);
 	assert.match(testing, /test-integrity-and-legitimate-corrections/);
 	assert.match(
 		testing,
@@ -347,7 +383,7 @@ test('development workflow routes reports through recovery and verified delivery
 		/failed required check or blocking review finding starts a repair loop/,
 		/primary agent\s+diagnoses the cause, fixes it at its authoritative owner/,
 		/obtains affected independent review again/,
-		/recommend a more capable model when diagnosis stalls; do not repeat\s+guesses/,
+		/Recommend raising effort or a more capable model when diagnosis stalls; do not repeat\s+guesses/,
 		/Reviewers never fix source; review acceptance stays separate from the implementer/,
 		/A failure existing on main is not by itself a reason to stop/,
 		/A draft PR[^.]*is not a stopping condition/,

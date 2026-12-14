@@ -22,9 +22,10 @@ start its own delegation. Explanation-only requests do not start implementation 
    from `Consistency decisions and final review`; retain it through implementation and resume.
    Use the approved specification/plan process for architectural work.
 3. Classify the change under `.rules` → `Agent roles and coordination`: routine or high-risk, and
-   the recommended reasoning effort. If the work needs xhigh effort or a more capable model than
-   the session currently runs, say so before editing and recommend the switch; the skill cannot
-   change the session's model or effort. Routine work continues without a pause.
+   the recommended reasoning effort. For high-risk work, or work needing more effort or a more
+   capable model than the session's known setting, recommend the switch and wait for the user's
+   choice before those edits; the skill cannot change the session's model or effort. Routine work
+   continues without a pause.
 
 ## Implement
 
@@ -39,15 +40,19 @@ start its own delegation. Explanation-only requests do not start implementation 
 ```text
 Role and outcome:
 Requested model/reasoning effort:
+Current user decisions and constraints:
 Base commit and tree; shared checkout or isolated worktree with its reason:
 Allowed paths and read-only or writer status:
 Protected/shared files (owned by the primary agent unless stated):
 Dependencies and agreed interface:
 Applicable .rules sections and canonical references to read:
 Focused verification:
+Completion criteria and blocking conditions:
 Deliverable: changed paths or findings with file/line evidence, actual checks and results,
 problems, known causes and remaining uncertainty.
-Do not stage/commit/push, switch branches, stash/reset/clean, revert others' work or start agents.
+Do not stage/commit/push (except commits on an assigned isolated worktree branch), switch
+branches, stash/reset/clean, revert others' work or start agents. Never open/update PRs, merge,
+run workflows or trigger production operations.
 ```
 
 4. In a shared checkout, keep shared files, generators, migration numbering, Git mutations and
@@ -81,7 +86,9 @@ Do not stage/commit/push, switch branches, stash/reset/clean, revert others' wor
    outcomes and regression detection.
 4. For a high-risk change, freeze the complete candidate and start a fresh read-only reviewer that
    did not write it, using the most capable offered model. Give it the requirement, base and
-   candidate trees, applicable `.rules` sections and checks already run, not your conclusions.
+   candidate commit/tree IDs, applicable `.rules` sections and checks already run, not your
+   conclusions. Keep the candidate unchanged until the review finishes; the reviewer covers the
+   scope in `.rules`, including test and coverage adequacy.
    Self-review and advisor guidance are not independent review. If no independent reviewer is
    available, report that concrete blocker and keep the PR in draft unless the user explicitly
    accepts the missing review.

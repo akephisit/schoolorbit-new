@@ -6,6 +6,8 @@ target/
 
 .claude/*
 !.claude/skills/
+.claude/skills/*
+!.claude/skills/schoolorbit-development
 .worktrees/
 
 # Node
