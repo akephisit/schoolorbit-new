@@ -243,9 +243,10 @@ presence/consistency of required instructions; they do not prove live discovery,
 agent isolation or autonomous completion.
 
 Workflow and rule changes are high-risk: the implementer runs the owning documentation-policy
-suite, and an independent reviewer inspects the complete candidate against
-[reports, recovery and completion](../.rules#reports-failure-recovery-and-completion). When exercising a feature workflow, check that a
-failed check returns to the primary agent's repair loop, high-risk changes receive independent
+suite, and an independent reviewer inspects the complete candidate with the scope defined in
+[the coordination rules](../.rules#agent-roles-and-coordination), including
+[reports, recovery and completion](../.rules#reports-failure-recovery-and-completion). When
+exercising a feature workflow, check that a failed check returns to the primary agent's repair loop, high-risk changes receive independent
 review before ready status, a bounded pre-existing required failure is diagnosed and repaired, and
 ready status is followed through automatic merge and selected acceptance. A genuine access/scope
 blocker should produce an explicit blocked handoff. Verify the final chat/PR summary includes the

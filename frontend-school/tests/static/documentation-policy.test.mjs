@@ -207,6 +207,8 @@ test('project skill is exposed to Claude Code through a tracked symbolic link', 
 	assert.equal(await ignored('.claude/skills/schoolorbit-development'), false);
 	for (const localPath of [
 		'.claude/settings.local.json',
+		'.claude/settings.json',
+		'.claude/worktrees/example/file',
 		'.claude/skills/personal/SKILL.md',
 		'frontend-school/.claude/settings.local.json',
 		'backend-school/crates/example/.claude/settings.local.json'
@@ -225,11 +227,14 @@ test('primary agent implements and high-risk changes keep independent review', a
 		readFile(path.join(repoRoot, 'AGENTS.md'), 'utf8')
 	]);
 	const defaultPrompt = parseYaml(metadataSource).interface.default_prompt;
+	const skillFlat = skill.replace(/\s+/g, ' ');
+	const testingFlat = testing.replace(/\s+/g, ' ');
+	// Compare instruction text independent of line wrapping.
 	const coordination = requiredSection(
 		rules,
 		'### Agent roles and coordination',
 		'### Reports, failure recovery and completion'
-	);
+	).replace(/\s+/g, ' ');
 	// The approved policy replaces mandatory per-task writer/Reviewer/QA delegation; these are
 	// instruction guards, not proof that a host ran separate agents.
 	for (const boundary of [
@@ -240,13 +245,14 @@ test('primary agent implements and high-risk changes keep independent review', a
 		/Explicit newer user instructions\s+and higher-priority host requirements still apply/,
 		/High-risk changes require an independent read-only review of the complete candidate diff before\s+the PR becomes ready/,
 		/fresh subagent, a separate session or a human who did not write the\s+candidate/,
-		/but not the implementer's conclusions/,
+		/but not the\s+implementer's conclusions/,
 		/Self-review and advisor guidance never count as independent review/,
 		/cannot change\s+its own/,
 		/Do not create a Backend writer for frontend-only work/,
 		/only for independently useful outcomes with an agreed interface and disjoint\s+files/,
 		/keep the PR in draft; mark it ready only after the user explicitly accepts the\s+missing review/,
 		/exceeds the session's known setting,\s+recommend the model\/effort switch and wait for the user's choice/,
+		/Give it the user's requirement, the recorded working\s+agreement/,
 		/They never open\/update\s+PRs, merge, run workflows or trigger production operations/,
 		/adequacy\s+of tests and coverage against the requirement and acceptance criteria/,
 		/keep its inputs unchanged until the review finishes/,
@@ -257,8 +263,8 @@ test('primary agent implements and high-risk changes keep independent review', a
 	for (const category of [
 		/authentication,\s+sessions,\s+cookies,\s+CSRF\/CORS/,
 		/permissions\s+or\s+resource\s+authorization/,
-		/tenant\s+isolation,\s+tenant\s+provisioning\s+or\s+the\s+Admin\s+control\s+plane/,
-		/public\s+or\s+generated\s+API\/permission\s+contracts/,
+		/tenant\s+isolation,\s+tenant\s+provisioning\s+or\s+Admin\s+control-plane\s+authentication,\s+provisioning\s+or\s+tenant\s+operations/,
+		/breaking\s+or\s+authorization-relevant\s+changes\s+to\s+public\s+or\s+generated\s+API\/permission\s+contracts/,
 		/schema,\s+migration,\s+backfill,\s+deletion\s+or\s+data\s+ownership/,
 		/transactions,\s+concurrency,\s+idempotency,\s+notification\s+delivery\s+or\s+realtime\/SSE\/Web\s+Push/,
 		/cross-domain\s+ownership\s+moves\s+or\s+other\s+architectural\s+changes/,
@@ -272,11 +278,11 @@ test('primary agent implements and high-risk changes keep independent review', a
 		assert.match(coordination, category);
 	}
 	assert.match(
-		skill,
+		skillFlat,
 		/A high-risk change requires independent read-only review before the PR becomes ready/
 	);
 	assert.match(
-		skill,
+		skillFlat,
 		/keep the PR in draft; mark it ready only after the\s+user explicitly accepts the missing review/
 	);
 	assert.match(
@@ -288,7 +294,7 @@ test('primary agent implements and high-risk changes keep independent review', a
 		/keep the PR in draft until the user explicitly accepts the missing review/
 	);
 	assert.match(
-		testing,
+		testingFlat,
 		/High-risk changes defined there require a fresh read-only independent review/
 	);
 	for (const entryPoint of [claude, agents]) {
@@ -297,17 +303,78 @@ test('primary agent implements and high-risk changes keep independent review', a
 			/automatically follow the \[project development workflow\]\(\.\/\.agents\/skills\/schoolorbit-development\/SKILL\.md\)/
 		);
 	}
-	for (const source of [rules, skill, defaultPrompt, testing, claude, agents]) {
-		assert.match(source, /concrete\s+blocker|\.rules/);
+	const integration = requiredSection(
+		rules,
+		'### Git branches, worktrees, and integration',
+		'### Local verification and GitHub delivery'
+	);
+	assert.match(
+		integration,
+		/Large, high-risk, or architectural changes require the approved design\/specification and implementation plan/
+	);
+	assert.match(
+		integration,
+		/solely because it edits these rules, the project skill or its metadata\/links, AI entry points, policy guards or test expectations does not by itself require these artifacts/
+	);
+	for (const source of [rules, skill, defaultPrompt, testing]) {
+		assert.match(source, /concrete\s+blocker/);
+	}
+	assert.match(skillFlat, /The primary agent implements the change itself/);
+	assert.match(defaultPrompt, /Analyze, implement, verify and deliver the change yourself/);
+	assert.match(
+		testingFlat,
+		/The primary session analyzes, implements, verifies and delivers the work itself/
+	);
+	for (const source of [skillFlat, defaultPrompt]) {
+		assert.match(source, /recommend the switch and wait for the user's choice/);
+	}
+	assert.match(skillFlat, /cannot change the session's\s+model\s+or effort/);
+	assert.match(defaultPrompt, /You cannot change the session's model or effort/);
+	assert.match(testingFlat, /cannot switch the session's\s+model or effort/);
+	assert.match(skillFlat, /Self-review and advisor guidance are not independent review/);
+	assert.match(defaultPrompt, /self-review and advisor guidance are not independent review/);
+	assert.match(testingFlat, /self-review and advisor guidance do not count/);
+	// Scope the retired-workflow markers to agent-workflow text so domain vocabulary
+	// (for example an assessment coordinator) elsewhere in these files does not trip them.
+	const workflowSources = [
+		requiredSection(
+			rules,
+			'### Automatic workflow activation',
+			'### Design and Anti-slop skill assignments'
+		),
+		integration,
+		coordination,
+		requiredSection(
+			rules,
+			'### Reports, failure recovery and completion',
+			'### Local verification and GitHub delivery'
+		),
+		requiredSection(
+			rules,
+			'### Test integrity and legitimate corrections',
+			'### Selecting verification scope'
+		),
+		skill,
+		defaultPrompt,
+		requiredSection(
+			testing,
+			'## Local verification and GitHub delivery',
+			'`./scripts/pipeline verify'
+		),
+		requiredSection(testing, '## Every Change', 'From the repository root:'),
+		claude,
+		agents
+	];
+	for (const source of workflowSources) {
 		assert.doesNotMatch(
 			source,
-			/(?:\bSenior\b|\bCoordinator\b|QA\/Verifier|gpt-6\.\d|spawn_agent|never edits|delegate every edit|regardless of size|however small|separate delegated writer)/,
+			/(?:\bSenior\b|\bCoordinator\b|QA\/Verifier|gpt-6\.\d|spawn_agent|never edits|delegate every edit|regardless of size|however small|separate delegated writer|separate QA)/,
 			'entry points must not restore the retired mandatory team workflow'
 		);
 		assert.doesNotMatch(
 			source,
-			/(?:independent review is optional|Optionally[^.]*high-risk|high-risk[^.]*(?:unless|except)[^.]*(?:small|trivial|minor))/i,
-			'entry points must not make the high-risk independent review optional or size-based'
+			/(?:independent review is optional|(?:skip|waive)[^.]*independent review|independent review[^.]*(?:may|can) be skipped|advisor[^.]*(?<!never )counts? as independent review|Optionally[^.]*high-risk|high-risk[^.]*(?:unless|except)[^.]*(?:small|trivial|minor)|switch the (?:model|session)[^.]*yourself)/i,
+			'entry points must not weaken the high-risk review gate or the model/effort rule'
 		);
 	}
 });

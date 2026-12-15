@@ -23,9 +23,10 @@ start its own delegation. Explanation-only requests do not start implementation 
    Use the approved specification/plan process for architectural work.
 3. Classify the change under `.rules` → `Agent roles and coordination`: routine or high-risk, and
    the recommended reasoning effort. When the recommended model or effort exceeds the session's
-   known setting, recommend the switch and wait for the user's choice before those edits. When the
-   setting is unknown, state the recommendation once before xhigh-category edits and then proceed.
-   The skill cannot change the session's model or effort; otherwise work continues without a pause.
+   known setting, recommend the switch and wait for the user's choice before those edits;
+   independent work continues meanwhile. When the setting is unknown, state the recommendation
+   once before xhigh-category edits and then proceed. The skill cannot change the session's model
+   or effort; otherwise work continues without a pause.
 
 ## Implement
 
@@ -86,13 +87,14 @@ run workflows or trigger production operations.
    outcomes and regression detection.
 4. A high-risk change requires independent read-only review before the PR becomes ready. Freeze
    the complete candidate and start a fresh read-only reviewer subagent that did not write it,
-   using the most capable offered model; a separate session or a human reviewer also qualifies. Give it the requirement, base and
-   candidate commit/tree IDs, applicable `.rules` sections and checks already run, not your
-   conclusions. Keep the candidate unchanged until the review finishes; the reviewer covers the
-   scope in `.rules`, including test and coverage adequacy.
-   Self-review and advisor guidance are not independent review. If no independent reviewer is
-   available, report that concrete blocker and keep the PR in draft; mark it ready only after the
-   user explicitly accepts the missing review. Other authorized work continues.
+   using the most capable offered model; a separate session or a human reviewer also qualifies.
+   Give it the requirement, the recorded working agreement, base and candidate commit/tree IDs,
+   applicable `.rules` sections and checks already run, not your conclusions. Keep the candidate
+   unchanged until the review finishes; the reviewer covers the scope in `.rules`, including test
+   and coverage adequacy. Self-review and advisor guidance are not independent review. If no
+   independent reviewer is available, report that concrete blocker and keep the PR in draft; mark
+   it ready only after the user explicitly accepts the missing review. Other authorized work
+   continues.
 5. Repair failures and blocking findings yourself under `.rules` → `Reports, failure recovery
    and completion`, rerun affected checks and, for high-risk changes, affected review. Investigate
    pre-existing failures rather than treating them as an automatic stopping condition.
