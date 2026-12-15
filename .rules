@@ -106,7 +106,7 @@ Do not trust sweeping analysis without verifying it against the current tree. In
 - Every worktree owns a distinct branch. Never check out or mutate another session's branch or remove a worktree until its owner is finished and its working tree is clean.
 - For SchoolOrbit development work under the automatic workflow above, this project's standing preference authorizes bounded optional subagent delegation and the required independent review of high-risk changes under `Agent roles and coordination`; do not request separate permission for each assignment or require an explicit skill invocation. The primary agent implements routine work itself; use parallel writers only when independent tasks justify the coordination.
 - Delegation preserves the user's requested outcome and authorization. A read-only review remains read-only; assigning agents does not authorize additional implementation, PR delivery, merge or production operations beyond that scope. Outside this project workflow, follow the user's delegation instructions.
-- Bounded changes use the approved short design in chat and do not create a plan artifact. Large, high-risk, or architectural changes require the approved design/specification and implementation plan described in this file. A change that is high-risk under `Independent review of high-risk changes` solely because it edits these rules, the project skill or its metadata/links, AI entry points, policy guards or test expectations does not by itself require these artifacts; preserve progress with checkpoint commits on their feature branch under the draft workflow below.
+- Bounded changes use the approved short design in chat and do not create a plan artifact. Large, high-risk, or architectural changes require the approved design/specification and implementation plan described in this file; preserve progress with checkpoint commits on their feature branch under the draft workflow below. The high-risk classification in `Independent review of high-risk changes` sets the review gate only; it does not by itself require these artifacts.
 - Before final acceptance, readiness and integration, the primary agent fetches `origin` and checks `git merge-base --is-ancestor origin/main HEAD`. A fresh local `main` alone does not prove that the feature contains latest main. If the feature is behind or diverged, pause any delegated writers and source-mutating tools, obtain their acknowledgements, save their work and require a clean tree before the primary agent merges `origin/main` into the feature branch and resolves semantic conflicts at their owners. Inspect the integrated result, repeat affected review and focused/matrix checks, push the updated candidate and re-establish the latest-main `Pipeline gate`.
 - Verification evidence names the tested Git tree, affected source/configuration/test inputs, and relevant test environment, not just a branch name or commit hash. Reuse a completed result after documentation-only or unrelated-owner changes only after confirming its relevant inputs and environment are unchanged; record that comparison and verify the newly changed scope. After a conflict-free merge from an unchanged base, identical feature and integrated root tree object IDs establish source equality. Do not rerun checks only because the branch or commit hash changed.
 - When the base advances, conflicts are resolved, or the candidate changes, inspect the diff and rerun checks whose relevant inputs or environment changed. Also rerun incomplete or failed required coverage. Changes to the toolchain, dependencies, generators or external test fixtures invalidate affected evidence. GitHub Actions triggered by a push remain separate CI and deployment verification; they do not require duplicating an already-valid local suite immediately before the push.
@@ -146,9 +146,11 @@ its own. The routine recommendation for this repository is the most capable mode
 | Transactions, concurrency, idempotency, migration/data preservation, notification transport, realtime races, cross-domain ownership moves | Xhigh |
 | Diagnosis that has concretely stalled at xhigh | Max, for that diagnosis only |
 
-- When the recommended model or effort for the work exceeds the session's known setting, recommend
-  the model/effort switch and wait for the user's choice before those edits; independent work
-  continues meanwhile. When the model or effort setting is unknown, state the recommendation once
+- For high-risk work or work in the high or xhigh categories, when the recommended model or effort
+  exceeds the session's known setting, recommend the model/effort switch and wait for the user's
+  choice before those edits; independent work continues meanwhile. Once the user chooses to switch
+  or continue, that choice stands for the task; recommend again only if the work escalates to a
+  higher category. When the model or effort setting is unknown, state the recommendation once
   before xhigh-category edits and then proceed. Otherwise work continues without a pause. Higher
   effort does not replace evidence, required checks or independent review.
 - The user may enable an advisor model (for example Claude Code `/advisor`). Advisor guidance is
@@ -161,27 +163,28 @@ its own. The routine recommendation for this repository is the most capable mode
 #### Independent review of high-risk changes
 
 - High-risk changes require an independent read-only review of the complete candidate diff before
-  the PR becomes ready. High-risk means a change to authentication, sessions, cookies, CSRF/CORS,
-  permissions or resource authorization; tenant isolation, tenant provisioning or Admin
-  control-plane authentication, provisioning or tenant operations; breaking or
-  authorization-relevant changes to public or generated API/permission contracts; schema,
-  migration, backfill, deletion or data ownership; transactions, concurrency, idempotency,
-  notification delivery or realtime/SSE/Web Push; cross-domain ownership moves or other
-  architectural changes; secrets, PDPA, national IDs or logging of personal data; dependency or
-  toolchain upgrades; build, deployment, proxy, Maintenance Mode or CI pipeline; raw SQL
-  construction, HTML rendering or sanitization, file upload or storage, outbound requests,
+  the PR becomes ready or, without a PR, before reporting completion. High-risk means a change to
+  authentication, sessions, cookies, CSRF/CORS, permissions or resource authorization; tenant
+  isolation, tenant provisioning or Admin control-plane authentication, provisioning or tenant
+  operations; breaking or authorization-relevant changes to public or generated API/permission
+  contracts; schema, migration, backfill, deletion or data ownership; transactions, concurrency,
+  idempotency, notification delivery or realtime/SSE/Web Push; cross-domain ownership moves or
+  other architectural changes; secrets, PDPA, national IDs or logging of personal data; adding or
+  upgrading dependencies or toolchains; build, deployment, proxy, Maintenance Mode or CI pipeline;
+  raw SQL construction, HTML rendering or sanitization, file upload or storage, outbound requests,
   cryptography, rate limiting or exposure of personal data in responses; removal or weakening of
   existing test expectations, snapshots or policy guards; or these rules, the project skill and
   its metadata or links, the AI entry points and the documentation-policy guards. If the
   classification is uncertain, treat the change as high-risk.
-- The reviewer is a fresh subagent, a separate session or a human who did not write the candidate.
-  Give it the user's requirement, the recorded working agreement, the base and candidate
-  commit/tree IDs, the applicable `.rules` sections and the checks already run, but not the
-  implementer's conclusions about correctness. It reads `.rules` itself, does not edit, and
-  reviews the complete integrated diff for correctness against the requirement, rules compliance,
-  permission and tenant boundaries, secrets/PDPA, data preservation, operational invariants, the
-  working agreement, and the adequacy of tests and coverage against the requirement and acceptance
-  criteria. It reports findings with file/line evidence, severity and required correction.
+- The reviewer is a fresh subagent without inherited or forked conversation context, a separate
+  session or a human who did not write the candidate. Give it the user's requirement, the recorded
+  working agreement, the base and candidate commit/tree IDs, the applicable `.rules` sections and
+  the checks already run, but not the implementer's conclusions about correctness. It reads
+  `.rules` itself, does not edit, and reviews the complete integrated diff for correctness against
+  the requirement, rules compliance, permission and tenant boundaries, secrets/PDPA, data
+  preservation, operational invariants, the working agreement, and the adequacy of tests and
+  coverage against the requirement and acceptance criteria. It reports findings with file/line
+  evidence, severity and required correction.
 - Low-risk changes use the implementer's own final review under `Consistency decisions and final
   review`. The user may still request an independent review for any change.
 - Self-review and advisor guidance never count as independent review. If the host cannot provide
@@ -247,7 +250,9 @@ its own. The routine recommendation for this repository is the most capable mode
   high-risk change, obtains affected independent review again. Continue until the required checks
   pass and blocking findings are resolved, or a concrete blocker genuinely prevents authorized
   progress. Recommend raising effort or a more capable model when diagnosis stalls; do not repeat
-  guesses. Reviewers never fix source; review acceptance stays separate from the implementer.
+  guesses. Reviewers never fix source; review acceptance stays separate from the implementer. A
+  blocking finding is closed only by a correction that independent review re-checks or by the
+  user's explicit decision; record any rejected finding and its rationale in the PR.
 - A failure existing on main is not by itself a reason to stop. Reproduce and bound its impact;
   fix related or delivery-blocking defects when the correction is bounded, reversible and within
   the requested outcome, even if the failing file was not initially in scope. Rerun affected

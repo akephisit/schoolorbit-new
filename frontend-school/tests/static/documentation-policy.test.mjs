@@ -244,7 +244,13 @@ test('primary agent implements and high-risk changes keep independent review', a
 		/Explanatory\/read-only questions do not create implementation work/,
 		/Explicit newer user instructions\s+and higher-priority host requirements still apply/,
 		/High-risk changes require an independent read-only review of the complete candidate diff before\s+the PR becomes ready/,
-		/fresh subagent, a separate session or a human who did not write the\s+candidate/,
+		/fresh subagent without inherited or forked conversation context, a separate session or a human who did not write the candidate/,
+		/before\s+the PR becomes ready or, without a PR, before reporting completion/,
+		/The user selects the primary session's model and reasoning effort/,
+		/the most capable model the host offers \(for example Claude Opus in Claude Code\) at high effort/,
+		/Transactions, concurrency, idempotency, migration\/data preservation, notification transport, realtime races, cross-domain ownership moves \| Xhigh/,
+		/state the recommendation once before xhigh-category edits/,
+		/that choice stands for the task/,
 		/but not the\s+implementer's conclusions/,
 		/Self-review and advisor guidance never count as independent review/,
 		/cannot change\s+its own/,
@@ -269,7 +275,7 @@ test('primary agent implements and high-risk changes keep independent review', a
 		/transactions,\s+concurrency,\s+idempotency,\s+notification\s+delivery\s+or\s+realtime\/SSE\/Web\s+Push/,
 		/cross-domain\s+ownership\s+moves\s+or\s+other\s+architectural\s+changes/,
 		/secrets,\s+PDPA,\s+national\s+IDs\s+or\s+logging\s+of\s+personal\s+data/,
-		/dependency\s+or\s+toolchain\s+upgrades/,
+		/adding\s+or\s+upgrading\s+dependencies\s+or\s+toolchains/,
 		/build,\s+deployment,\s+proxy,\s+Maintenance\s+Mode\s+or\s+CI\s+pipeline/,
 		/raw\s+SQL\s+construction,\s+HTML\s+rendering\s+or\s+sanitization,\s+file\s+upload\s+or\s+storage,\s+outbound\s+requests,\s+cryptography,\s+rate\s+limiting\s+or\s+exposure\s+of\s+personal\s+data/,
 		/removal\s+or\s+weakening\s+of\s+existing\s+test\s+expectations,\s+snapshots\s+or\s+policy\s+guards/,
@@ -314,11 +320,24 @@ test('primary agent implements and high-risk changes keep independent review', a
 	);
 	assert.match(
 		integration,
-		/solely because it edits these rules, the project skill or its metadata\/links, AI entry points, policy guards or test expectations does not by itself require these artifacts/
+		/The high-risk classification in `Independent review of high-risk changes` sets the review gate only; it does not by itself require these artifacts/
 	);
 	for (const source of [rules, skill, defaultPrompt, testing]) {
 		assert.match(source, /concrete\s+blocker/);
 	}
+	assert.match(
+		requiredSection(
+			rules,
+			'### Reports, failure recovery and completion',
+			'### Local verification and GitHub delivery'
+		).replace(/\s+/g, ' '),
+		/A blocking finding is closed only by a correction that independent review re-checks or by the user's explicit decision/
+	);
+	assert.match(
+		skillFlat,
+		/A blocking finding closes only by a re-checked correction or the user's explicit decision/
+	);
+	assert.match(testingFlat, /Workflow and rule changes are high-risk/);
 	assert.match(skillFlat, /The primary agent implements the change itself/);
 	assert.match(defaultPrompt, /Analyze, implement, verify and deliver the change yourself/);
 	assert.match(
@@ -368,12 +387,12 @@ test('primary agent implements and high-risk changes keep independent review', a
 	for (const source of workflowSources) {
 		assert.doesNotMatch(
 			source,
-			/(?:\bSenior\b|\bCoordinator\b|QA\/Verifier|gpt-6\.\d|spawn_agent|never edits|delegate every edit|regardless of size|however small|separate delegated writer|separate QA)/,
+			/(?:\bSenior\b|\bCoordinator\b|QA\/Verifier|gpt-6\.\d|spawn_agent|\bQA\b|never edits|delegate every edit|delegated to a writer|implemented by a (?:delegated )?writer|regardless of size|however small|separate delegated writer)/,
 			'entry points must not restore the retired mandatory team workflow'
 		);
 		assert.doesNotMatch(
 			source,
-			/(?:independent review is optional|(?:skip|waive)[^.]*independent review|independent review[^.]*(?:may|can) be skipped|advisor[^.]*(?<!never )counts? as independent review|Optionally[^.]*high-risk|high-risk[^.]*(?:unless|except)[^.]*(?:small|trivial|minor)|switch the (?:model|session)[^.]*yourself)/i,
+			/(?:independent review is optional|(?:skip|waive)[^.]*independent review|exempt[^.]*independent review|independent review[^.]*(?:may|can) be skipped|advisor[^.]*(?<!(?:never|not|n't) )counts? as independent review|optional(?:ly)?,? for (?:a )?high-risk|high-risk[^.]*(?:unless|except)[^.]*(?:small|trivial|minor)|(?<!not )switch the (?:model|session)[^.]*yourself|reviewer[^.]*or the implementer|(?:implementer|author|self)[^.]*(?:may|can) (?:act as|be|serve as) (?:the |an )?(?:independent )?reviewer)/i,
 			'entry points must not weaken the high-risk review gate or the model/effort rule'
 		);
 	}

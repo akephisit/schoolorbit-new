@@ -22,11 +22,12 @@ start its own delegation. Explanation-only requests do not start implementation 
    from `Consistency decisions and final review`; retain it through implementation and resume.
    Use the approved specification/plan process for architectural work.
 3. Classify the change under `.rules` → `Agent roles and coordination`: routine or high-risk, and
-   the recommended reasoning effort. When the recommended model or effort exceeds the session's
-   known setting, recommend the switch and wait for the user's choice before those edits;
-   independent work continues meanwhile. When the setting is unknown, state the recommendation
-   once before xhigh-category edits and then proceed. The skill cannot change the session's model
-   or effort; otherwise work continues without a pause.
+   the recommended reasoning effort. For high-risk or high/xhigh-category work, when the
+   recommended model or effort exceeds the session's known setting, recommend the switch and wait
+   for the user's choice before those edits; independent work continues meanwhile. The user's
+   choice stands for the task unless the work escalates. When the setting is unknown, state the
+   recommendation once before xhigh-category edits and then proceed. The skill cannot change the
+   session's model or effort; otherwise work continues without a pause.
 
 ## Implement
 
@@ -53,7 +54,9 @@ Deliverable: changed paths or findings with file/line evidence, actual checks an
 problems, known causes and remaining uncertainty.
 Do not stage/commit/push (except commits on an assigned isolated worktree branch), switch
 branches, stash/reset/clean, revert others' work or start agents. Never open/update PRs, merge,
-run workflows or trigger production operations.
+run workflows or trigger production operations. Acknowledge a checkpoint pause and resume only
+after the primary agent confirms the new HEAD. Your report is a handoff, not completion of the
+user's task.
 ```
 
 4. In a shared checkout, keep shared files, generators, migration numbering, Git mutations and
@@ -85,8 +88,9 @@ run workflows or trigger production operations.
    `.rules` → `Test integrity and legitimate corrections`: record the old/new requirement and
    evidence; independent review, when required, assesses the change and verification checks actual
    outcomes and regression detection.
-4. A high-risk change requires independent read-only review before the PR becomes ready. Freeze
-   the complete candidate and start a fresh read-only reviewer subagent that did not write it,
+4. A high-risk change requires independent read-only review before the PR becomes ready (without a
+   PR, before reporting completion). Freeze the complete candidate and start a fresh read-only
+   reviewer subagent, without inherited or forked conversation context, that did not write it,
    using the most capable offered model; a separate session or a human reviewer also qualifies.
    Give it the requirement, the recorded working agreement, base and candidate commit/tree IDs,
    applicable `.rules` sections and checks already run, not your conclusions. Keep the candidate
@@ -95,9 +99,11 @@ run workflows or trigger production operations.
    independent reviewer is available, report that concrete blocker and keep the PR in draft; mark
    it ready only after the user explicitly accepts the missing review. Other authorized work
    continues.
-5. Repair failures and blocking findings yourself under `.rules` → `Reports, failure recovery
-   and completion`, rerun affected checks and, for high-risk changes, affected review. Investigate
-   pre-existing failures rather than treating them as an automatic stopping condition.
+5. Repair failures and blocking findings yourself under `.rules` → `Reports, failure recovery and
+   completion`, rerun affected checks and, for high-risk changes, affected review. A blocking
+   finding closes only by a re-checked correction or the user's explicit decision; record any
+   rejected finding and its rationale in the PR. Investigate pre-existing failures rather than
+   treating them as an automatic stopping condition.
 
 ## Deliver and resume
 

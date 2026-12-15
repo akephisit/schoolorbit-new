@@ -246,8 +246,8 @@ Workflow and rule changes are high-risk: the implementer runs the owning documen
 suite, and an independent reviewer inspects the complete candidate with the scope defined in
 [the coordination rules](../.rules#agent-roles-and-coordination), including
 [reports, recovery and completion](../.rules#reports-failure-recovery-and-completion). When
-exercising a feature workflow, check that a failed check returns to the primary agent's repair loop, high-risk changes receive independent
-review before ready status, a bounded pre-existing required failure is diagnosed and repaired, and
+exercising a feature workflow, check that a failed check returns to the primary agent's repair
+loop, high-risk changes receive independent review before ready status, a bounded pre-existing required failure is diagnosed and repaired, and
 ready status is followed through automatic merge and selected acceptance. A genuine access/scope
 blocker should produce an explicit blocked handoff. Verify the final chat/PR summary includes the
 outcome, model/effort and subagents used, review status, encountered problems and resolutions,
