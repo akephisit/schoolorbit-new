@@ -151,9 +151,9 @@ its own. The routine recommendation for this repository is the most capable mode
   choice before those edits; independent work continues meanwhile. Once the user chooses to switch
   or continue, that choice stands for the task; recommend again only if the work escalates to a
   higher category. When the model or effort setting is unknown, state the recommendation once
-  before xhigh-category edits and then proceed. Otherwise work continues without a pause.
-  High-risk work is recommended at least high effort. Higher effort does not replace evidence,
-  required checks or independent review.
+  before xhigh-category edits and then proceed. Otherwise work continues without a pause. The
+  recommended effort for high-risk work is at least high, even where the table lists lower. Higher
+  effort does not replace evidence, required checks or independent review.
 - The user may enable an advisor model (for example Claude Code `/advisor`). Advisor guidance is
   advice to the primary agent; it is not independent review and does not replace required checks.
 - For subagents, pass the chosen model/effort through the host's actual spawn controls. Prefer a

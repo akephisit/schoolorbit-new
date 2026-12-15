@@ -142,6 +142,36 @@ async function assertSkillInstructions(directory) {
 	assert.ok(source.slice(frontmatter[0].length).trim(), 'skill must contain instructions');
 }
 
+// Exact snapshots of the high-risk review gate. A deliberate change must update these and is
+// itself high-risk under the gate, so it receives independent review.
+const REVIEW_GATE_SNAPSHOT = [
+	'- High-risk changes require an independent read-only review of the complete candidate diff before the PR becomes ready or, without a PR, before reporting completion.',
+	'High-risk means a change to authentication, sessions, cookies, CSRF/CORS, permissions or resource authorization; tenant isolation, tenant provisioning or Admin control-plane authentication, provisioning or tenant operations; breaking or authorization-relevant changes to public or generated API/permission contracts; schema, migration, backfill, deletion or data ownership; transactions, concurrency, idempotency, notification delivery or realtime/SSE/Web Push; cross-domain ownership moves or other architectural changes; secrets, PDPA, national IDs or logging of personal data; adding or upgrading dependencies or toolchains; build, deployment, proxy, Maintenance Mode or CI pipeline; raw SQL construction, HTML rendering or sanitization, file upload or storage, outbound requests, cryptography, rate limiting or exposure of personal data in responses; removal or weakening of existing test expectations, snapshots or policy guards; or these rules, the project skill and its metadata or links, the AI entry points and the documentation-policy guards.',
+	'If the classification is uncertain, treat the change as high-risk.',
+	'- The reviewer is a fresh subagent without inherited or forked conversation context, a separate session or a human who did not write the candidate.',
+	"Give it the user's requirement, the recorded working agreement, the base and candidate commit/tree IDs, the applicable `.rules` sections and the checks already run, but not the implementer's conclusions about correctness.",
+	'It reads `.rules` itself, does not edit, and reviews the complete integrated diff for correctness against the requirement, rules compliance, permission and tenant boundaries, secrets/PDPA, data preservation, operational invariants, the working agreement, and the adequacy of tests and coverage against the requirement and acceptance criteria.',
+	'It reports findings with file/line evidence, severity and required correction.',
+	"- Routine changes, meaning those outside the list above, use the implementer's own final review under `Consistency decisions and final review`.",
+	"The implementer cannot override the list's classification.",
+	'The user may still request an independent review for any change.',
+	'- Self-review and advisor guidance never count as independent review.',
+	'If the host cannot provide an independent reviewer for a high-risk change, treat that as a concrete blocker for readiness: report it and keep the PR in draft; mark it ready only after the user explicitly accepts the missing review.',
+	'Other authorized work continues.'
+].join(' ');
+const SKILL_REVIEW_STEP_SNAPSHOT = [
+	'4.',
+	'A high-risk change requires independent read-only review before the PR becomes ready (without a PR, before reporting completion).',
+	'Freeze the complete candidate and start a fresh read-only reviewer subagent, without inherited or forked conversation context, that did not write it, using the most capable offered model; a separate session or a human reviewer also qualifies.',
+	'Give it the requirement, the recorded working agreement, base and candidate commit/tree IDs, applicable `.rules` sections and checks already run, not your conclusions.',
+	'Keep the candidate unchanged until the review finishes; the reviewer covers the scope in `.rules`, including test and coverage adequacy.',
+	'Self-review and advisor guidance are not independent review.',
+	'If no independent reviewer is available, report that concrete blocker and keep the PR in draft; mark it ready only after the user explicitly accepts the missing review.',
+	'Other authorized work continues.'
+].join(' ');
+const PROMPT_REVIEW_SENTENCE =
+	'High-risk changes defined in .rules require independent read-only review of the frozen candidate before the PR becomes ready or, without a PR, before reporting completion; self-review and advisor guidance are not independent review. If none is available, report that concrete blocker and keep the PR in draft until the user explicitly accepts the missing review.';
+
 test('project skill has valid YAML frontmatter and an instruction body', async () => {
 	await assertSkillInstructions(skillRoot);
 });
@@ -245,7 +275,7 @@ test('primary agent implements and high-risk changes keep independent review', a
 		/Explicit newer user instructions\s+and higher-priority host requirements still apply/,
 		/- High-risk changes require an independent read-only review of the complete candidate diff before\s+the PR becomes ready/,
 		/The implementer cannot override the list's classification/,
-		/High-risk work is recommended at least high effort/,
+		/The recommended effort for high-risk work is at least high, even where the table lists lower/,
 		/fresh subagent without inherited or forked conversation context, a separate session or a human who did not write the candidate/,
 		/before\s+the PR becomes ready or, without a PR, before reporting completion/,
 		/The user selects the primary session's model and reasoning effort/,
@@ -391,18 +421,32 @@ test('primary agent implements and high-risk changes keep independent review', a
 		claude,
 		agents
 	];
-	const reviewGate = requiredSection(
-		rules,
-		'#### Independent review of high-risk changes',
-		'#### Optional delegation'
-	).replace(/\s+/g, ' ');
-	for (const weakening of [
-		/(?<!(?:never|not|cannot|n't) )(?:skip|waive|omit|exempt)\w*[^.]*\breview\b/i,
-		/high-risk[^.]*(?:under|below|fewer than|text-only|small|trivial|minor)/i,
-		/implementer (?:judges|deems|considers|decides)/i
-	]) {
-		assert.doesNotMatch(reviewGate, weakening, 'high-risk review gate must not gain exemptions');
-	}
+	const flat = (text) => text.replace(/\s+/g, ' ').trim();
+	assert.equal(
+		flat(
+			requiredSection(
+				rules,
+				'#### Independent review of high-risk changes',
+				'#### Optional delegation'
+			).slice('#### Independent review of high-risk changes'.length)
+		),
+		REVIEW_GATE_SNAPSHOT,
+		'the high-risk review gate changed; update the snapshot deliberately'
+	);
+	assert.equal(
+		flat(
+			skill.slice(
+				skill.indexOf('4. A high-risk change requires'),
+				skill.indexOf('5. Repair failures')
+			)
+		),
+		SKILL_REVIEW_STEP_SNAPSHOT,
+		'the skill review step changed; update the snapshot deliberately'
+	);
+	assert.ok(
+		defaultPrompt.includes(PROMPT_REVIEW_SENTENCE),
+		'the default prompt review sentence changed; update the snapshot deliberately'
+	);
 	for (const source of workflowSources) {
 		assert.doesNotMatch(
 			source,
