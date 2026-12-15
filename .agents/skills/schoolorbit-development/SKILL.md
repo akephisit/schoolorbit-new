@@ -20,7 +20,8 @@ start its own delegation. Explanation-only requests do not start implementation 
 2. State a short plan, impacted owners, dependencies and applicable verification before editing.
    Apply `.rules` → `Applicability and conflicting examples` and record the working agreement
    from `Consistency decisions and final review`; retain it through implementation and resume.
-   Use the approved specification/plan process for architectural work.
+   Use the approved specification/plan process for large, high-risk (judged by consequence) or
+   architectural work under `.rules`.
 3. Classify the change under `.rules` → `Agent roles and coordination`: routine or high-risk, and
    the recommended reasoning effort. For high-risk or high/xhigh-category work, when the
    recommended model or effort exceeds the session's known setting, recommend the switch and wait

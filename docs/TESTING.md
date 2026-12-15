@@ -217,14 +217,15 @@ or `/schoolorbit-development` is an optional shortcut, not a prerequisite. If a 
 surface the skill, the agent reads its local file and follows the workflow with available tools.
 
 The primary session analyzes, implements, verifies and delivers the work itself, including text,
-documentation, workflow and tests. Subagents are optional under
-[the coordination rules](../.rules#agent-roles-and-coordination): a read-only Explorer, parallel
-writers for independent outcomes with disjoint files, or a Data/Migration or Pipeline specialist.
-High-risk changes defined there require a fresh read-only independent review of the frozen
-candidate; self-review and advisor guidance do not count, and an unavailable reviewer is a
-concrete blocker for readiness unless the user explicitly accepts the missing review. Model and
-effort recommendations belong to the coordination rules; the skill cannot switch the session's
-model or effort. Questions do not authorize implementation or PR creation.
+documentation, workflow and tests. Subagents are optional under [the coordination
+rules](../.rules#agent-roles-and-coordination): a read-only Explorer, parallel writers for
+independent outcomes with disjoint files, or a Data/Migration or Pipeline specialist. High-risk
+changes defined there require a fresh read-only independent review of the frozen candidate before
+ready status or, without a PR, before reporting completion; self-review and advisor guidance do not
+count, and an unavailable reviewer is a concrete blocker for readiness unless the user explicitly
+accepts the missing review. Model and effort recommendations belong to the coordination rules; the
+skill cannot switch the session's model or effort. Questions do not authorize implementation or PR
+creation.
 
 When writers are delegated, they share one feature branch/checkout with non-overlapping file
 ownership. The primary agent alone manages Git state and serializes shared generators and

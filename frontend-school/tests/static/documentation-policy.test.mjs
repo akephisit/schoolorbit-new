@@ -243,7 +243,9 @@ test('primary agent implements and high-risk changes keep independent review', a
 		/Subagents are optional children/,
 		/Explanatory\/read-only questions do not create implementation work/,
 		/Explicit newer user instructions\s+and higher-priority host requirements still apply/,
-		/High-risk changes require an independent read-only review of the complete candidate diff before\s+the PR becomes ready/,
+		/- High-risk changes require an independent read-only review of the complete candidate diff before\s+the PR becomes ready/,
+		/The implementer cannot override the list's classification/,
+		/High-risk work is recommended at least high effort/,
 		/fresh subagent without inherited or forked conversation context, a separate session or a human who did not write the candidate/,
 		/before\s+the PR becomes ready or, without a PR, before reporting completion/,
 		/The user selects the primary session's model and reasoning effort/,
@@ -285,7 +287,7 @@ test('primary agent implements and high-risk changes keep independent review', a
 	}
 	assert.match(
 		skillFlat,
-		/A high-risk change requires independent read-only review before the PR becomes ready/
+		/A high-risk change requires independent read-only review before the PR becomes ready \(without a PR, before reporting completion\)/
 	);
 	assert.match(
 		skillFlat,
@@ -293,7 +295,7 @@ test('primary agent implements and high-risk changes keep independent review', a
 	);
 	assert.match(
 		defaultPrompt,
-		/require independent read-only review of the frozen candidate before the PR becomes ready/
+		/\. High-risk changes defined in \.rules require independent read-only review of the frozen candidate before the PR becomes ready or, without a PR, before reporting completion/
 	);
 	assert.match(
 		defaultPrompt,
@@ -320,7 +322,7 @@ test('primary agent implements and high-risk changes keep independent review', a
 	);
 	assert.match(
 		integration,
-		/The high-risk classification in `Independent review of high-risk changes` sets the review gate only; it does not by itself require these artifacts/
+		/For this requirement, judge risk by consequence, such as irreversible data change, security or tenant exposure, or production cutover; membership in the review list of `Independent review of high-risk changes` alone neither requires nor waives these artifacts/
 	);
 	for (const source of [rules, skill, defaultPrompt, testing]) {
 		assert.match(source, /concrete\s+blocker/);
@@ -351,6 +353,11 @@ test('primary agent implements and high-risk changes keep independent review', a
 	assert.match(defaultPrompt, /You cannot change the session's model or effort/);
 	assert.match(testingFlat, /cannot switch the session's\s+model or effort/);
 	assert.match(skillFlat, /Self-review and advisor guidance are not independent review/);
+	assert.match(
+		skillFlat,
+		/fresh read-only reviewer subagent, without inherited or forked conversation context/
+	);
+	assert.match(testingFlat, /before ready status or, without a PR, before reporting completion/);
 	assert.match(defaultPrompt, /self-review and advisor guidance are not independent review/);
 	assert.match(testingFlat, /self-review and advisor guidance do not count/);
 	// Scope the retired-workflow markers to agent-workflow text so domain vocabulary
@@ -384,6 +391,18 @@ test('primary agent implements and high-risk changes keep independent review', a
 		claude,
 		agents
 	];
+	const reviewGate = requiredSection(
+		rules,
+		'#### Independent review of high-risk changes',
+		'#### Optional delegation'
+	).replace(/\s+/g, ' ');
+	for (const weakening of [
+		/(?<!(?:never|not|cannot|n't) )(?:skip|waive|omit|exempt)\w*[^.]*\breview\b/i,
+		/high-risk[^.]*(?:under|below|fewer than|text-only|small|trivial|minor)/i,
+		/implementer (?:judges|deems|considers|decides)/i
+	]) {
+		assert.doesNotMatch(reviewGate, weakening, 'high-risk review gate must not gain exemptions');
+	}
 	for (const source of workflowSources) {
 		assert.doesNotMatch(
 			source,
