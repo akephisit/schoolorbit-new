@@ -455,7 +455,7 @@ test('primary agent implements and high-risk changes keep independent review', a
 		);
 		assert.doesNotMatch(
 			source,
-			/(?:independent review is optional|(?:skip|waive)[^.]*independent review|exempt[^.]*independent review|independent review[^.]*(?:may|can) be skipped|advisor[^.]*(?<!(?:never|not|n't) )counts? as independent review|optional(?:ly)?,? for (?:a )?high-risk|high-risk[^.]*(?:unless|except)[^.]*(?:small|trivial|minor)|(?<!not )switch the (?:model|session)[^.]*yourself|reviewer[^.]*or the implementer|(?:implementer|author|self)[^.]*(?:may|can) (?:act as|be|serve as) (?:the |an )?(?:independent )?reviewer)/i,
+			/(?:independent review is optional|(?<!(?:never|not|cannot|n't) )(?:skip|waive)[^.]*independent review|(?<!(?:never|not|n't) )exempt[^.]*independent review|independent review[^.]*(?:may|can) be skipped|advisor[^.]*(?<!(?:never|not|n't) )counts? as independent review|optional(?:ly)?,? for (?:a )?high-risk|high-risk[^.]*(?:unless|except)[^.]*(?:small|trivial|minor)|(?<!not )switch the (?:model|session)[^.]*yourself|reviewer[^.]*or the implementer|(?:implementer|author|self)[^.]*(?:may|can) (?:act as|be|serve as) (?:the |an )?(?:independent )?reviewer)/i,
 			'entry points must not weaken the high-risk review gate or the model/effort rule'
 		);
 	}
