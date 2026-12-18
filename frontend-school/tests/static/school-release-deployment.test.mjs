@@ -1105,6 +1105,21 @@ test('superseded push workflows are removed while tenant provisioning remains', 
 	]);
 });
 
+test('team merge wakes after the PR Pipeline instead of pull_request_target', async () => {
+	const read = async (file) =>
+		parseYaml(await readFile(path.join(repoRoot, '.github/workflows', file), 'utf8'));
+	const [merge, pipeline] = await Promise.all([read('merge.yml'), read('pipeline.yml')]);
+	// GitHub restricts pull_request_target on public repositories by default.
+	assert.deepEqual(Object.keys(merge.on).sort(), ['workflow_dispatch', 'workflow_run']);
+	assert.deepEqual(merge.on.workflow_run, { workflows: ['Pipeline'], types: ['completed'] });
+	assert.deepEqual(pipeline.on.pull_request.types.sort(), [
+		'opened',
+		'ready_for_review',
+		'reopened',
+		'synchronize'
+	]);
+});
+
 test('historical namespace input is explicit manual-only and validated before maintenance', async () => {
 	const pipeline = parseYaml(
 		await readFile(path.join(repoRoot, '.github/workflows/pipeline.yml'), 'utf8')

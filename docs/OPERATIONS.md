@@ -1221,7 +1221,10 @@ team normally shares a checkout under `.rules`. Every main change enters through
 Write collaborators automatically merge with a two-parent merge commit when the latest-main candidate passes;
 no human approval is mandatory. Fork/external PRs cannot auto-merge. The trusted controller
 leaves stale branches blocked until their developer updates and reruns affected local tests, merges one at a time, then dispatches the main
-pipeline because `GITHUB_TOKEN` merges do not emit push workflows. Native protection for `main`
+pipeline because `GITHUB_TOKEN` merges do not emit push workflows. The controller runs when a
+Pipeline run completes or on manual dispatch. GitHub restricts `pull_request_target` on public
+repositories by default, so the controller does not use it. The PR Pipeline also runs on
+`ready_for_review`, so marking a draft ready plans it again and then wakes the controller. Native protection for `main`
 requires a PR, the GitHub Actions `Pipeline gate`, and an up-to-date branch, including for admins.
 It requires zero human approvals and forbids force pushes and branch deletion. The required
 repository merge settings enable merge commits and disable squash/rebase. Required linear history

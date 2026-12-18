@@ -97,7 +97,8 @@ shared-root drift, foreign ownership and links. Existing maintenance/storage fix
 their complete helper closure. Workflow guards require one upload, public-only identities and
 installation inside existing SSH invocations; run the deployment owner for the full affected gates.
 For a bounded change to the team merge controller, run `node --test scripts/tests/pipeline-github.test.mjs`
-and the documentation-policy suite. Its fake GitHub API verifies that the eligible PR is merged
+and the documentation-policy suite; trigger changes also run the workflow guards in
+`frontend-school/tests/static/school-release-deployment.test.mjs`. Its fake GitHub API verifies that the eligible PR is merged
 with `merge_method: merge` and the exact gated head, dispatches the main Pipeline, and rejects stale
 or behind branches without mutating their source. Repository method/protection settings and the
 first-controller transition require the separate checks in [operations](./OPERATIONS.md).
