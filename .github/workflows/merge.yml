@@ -1,7 +1,7 @@
 name: Team auto-merge
 on:
-  pull_request_target:
-    types: [opened, synchronize, ready_for_review, reopened]
+  # GitHub restricts pull_request_target on public repositories, so the PR
+  # Pipeline (including ready_for_review) wakes this controller on completion.
   workflow_run:
     workflows: [Pipeline]
     types: [completed]
