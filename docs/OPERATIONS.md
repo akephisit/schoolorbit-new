@@ -1224,8 +1224,9 @@ leaves stale branches blocked until their developer updates and reruns affected 
 pipeline because `GITHUB_TOKEN` merges do not emit push workflows. The controller runs when a
 Pipeline run completes or on manual dispatch. GitHub restricts `pull_request_target` on public
 repositories by default, so the controller does not use it. The PR Pipeline also runs on
-`ready_for_review`, so marking a draft ready plans it again and then wakes the controller. Native protection for `main`
-requires a PR, the GitHub Actions `Pipeline gate`, and an up-to-date branch, including for admins.
+`ready_for_review`: marking a draft ready plans it again on current main instead of reusing the
+draft-time gate, then wakes the controller. Native protection for `main` requires a PR, the
+GitHub Actions `Pipeline gate`, and an up-to-date branch, including for admins.
 It requires zero human approvals and forbids force pushes and branch deletion. The required
 repository merge settings enable merge commits and disable squash/rebase. Required linear history
 must be off so both parent histories can be retained; preserve all other branch protections.
