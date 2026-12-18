@@ -11,7 +11,7 @@ Active references:
 - [Operations](./docs/OPERATIONS.md)
 - [Project development skill](./.agents/skills/schoolorbit-development/SKILL.md)
 
-High-risk invariants:
+Key invariants:
 
 - never edit an applied migration;
 - never store or log plaintext national IDs;

@@ -8,7 +8,7 @@ Active references:
 - [Testing](./docs/TESTING.md)
 - [Operations](./docs/OPERATIONS.md)
 
-High-risk invariants:
+Key invariants:
 
 - never edit an applied migration;
 - never store or log plaintext national IDs;

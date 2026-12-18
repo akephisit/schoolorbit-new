@@ -4,7 +4,11 @@ target/
 **/*.rs.bk
 *.pdb
 
-.claude
+.claude/*
+!.claude/skills/
+.claude/skills/*
+!.claude/skills/schoolorbit-development
+*/**/.claude/
 .worktrees/
 
 # Node

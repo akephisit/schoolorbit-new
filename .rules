@@ -9,7 +9,7 @@ This file is the single authoritative development standard for this repository. 
   - `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `README.md`, and `TODO.md`
   - `docs/README.md`, `docs/TESTING.md`, `docs/OPERATIONS.md`, and `docs/PODMAN_SETUP.md`
   - one `README.md` in each application directory: `backend-admin/`, `backend-school/`, `frontend-admin/`, and `frontend-school/`
-- The single project-owned executable skill entry point is `.agents/skills/schoolorbit-development/SKILL.md`. It routes work through these rules; it must not duplicate domain standards or create another documentation owner. Keep its invocation metadata in its `agents/openai.yaml`.
+- The single project-owned executable skill entry point is `.agents/skills/schoolorbit-development/SKILL.md`. It routes work through these rules; it must not duplicate domain standards or create another documentation owner. Keep its Codex invocation metadata in its `agents/openai.yaml`. `.claude/skills/schoolorbit-development` is a symbolic link to that directory for Claude Code discovery and holds no separate content.
 - The checkout also supplies seven vendored skills in `.agents/skills/`. Keep their upstream instructions, resources and licenses together. Each skill has a local `agents/openai.yaml` with implicit invocation disabled.
   - `frontend-design` comes from the pinned [Anthropic Frontend Design source](https://github.com/anthropics/skills/tree/e4bb5d960d87126ff3b3a8af1a104b7db67560ba/skills/frontend-design), licensed under Apache-2.0 in `frontend-design/LICENSE.txt`.
   - `antislop`, `antislop-ui`, `antislop-human`, `antislop-layoutmobile`, `antislop-copywriting` and `antislop-code` come from the pinned [Anti-slop 3.2.32 source](https://github.com/miqdadbadjuber/anti-slop/tree/7f6a03df2931c12cb244dc4ab14ee4866b0ac2ba/skills). The upstream MIT license is in `antislop/LICENSE`, with third-party MIT notices in the UI and Human skill folders. The vendored web vitals reference has one trailing space removed from an HTML example.
@@ -42,10 +42,10 @@ This file is the single authoritative development standard for this repository. 
 
 ### Automatic workflow activation
 
-- Treat ordinary requests to implement, fix, refactor, test or review SchoolOrbit project work as activation of `.agents/skills/schoolorbit-development/SKILL.md`. Load and follow that workflow automatically; do not wait for the user to type `$schoolorbit-development`, select a skill, or repeat a delegation request. Thai and English task requests have the same behavior.
+- Treat ordinary requests to implement, fix, refactor, test or review SchoolOrbit project work as activation of `.agents/skills/schoolorbit-development/SKILL.md`. Load and follow that workflow automatically; do not wait for the user to type `$schoolorbit-development` or `/schoolorbit-development`, select a skill, or repeat the request. Thai and English task requests have the same behavior.
 - If the host does not expose the project skill in its selector, read the local `SKILL.md` directly and execute its workflow with the tools actually available. Do not require a plugin installation or claim that reading a file proves host-level skill discovery. Report a missing workflow file rather than silently substituting another project's instructions.
 - Activation starts work only within the user's request. An explanation or general question remains an answer, not a request to implement, create a branch or open a PR. Implementation requests follow the end-to-end delivery policy below; read-only, local-only, no-push, no-merge and no-deploy restrictions still apply. The workflow is not a background monitor.
-- A delegated agent reads the rules and relevant workflow while retaining its assigned role, paths and permissions; it must not start another Senior/team merely because it loaded the workflow. Explicit newer user instructions, read-only/local-only scope and model preferences continue to apply; host requirements take precedence.
+- A delegated agent reads the rules and relevant workflow while retaining its assigned role, paths and permissions; it must not start its own delegation merely because it loaded the workflow. Explicit newer user instructions, read-only/local-only scope and model preferences continue to apply; host requirements take precedence.
 
 Before every change:
 
@@ -64,9 +64,9 @@ Do not trust sweeping analysis without verifying it against the current tree. In
 
 ### Design and Anti-slop skill assignments
 
-- The Senior explicitly assigns `frontend-design` to Frontend when the task calls for UI design. For UI work, assign Frontend Anti-slop core (`antislop`), `antislop-ui` and any applicable specialty. Use `antislop-human` for accessibility and interaction, `antislop-layoutmobile` for responsive layout and touch targets, `antislop-copywriting` for user-facing copy, and `antislop-code` for code comments. On non-UI work, assign only guidance relevant to the requested copy or comment work, with Anti-slop core when using its specialties. Agents can read the assigned `SKILL.md` files directly from the checkout.
-- Reviewer and QA/Verifier may use the assigned guidance for independent, read-only acceptance within their roles. The Senior assigns writing an authorized audit artifact or implementing approved findings to a writer.
-- The Senior assigns Anti-slop `during` for new work and `after` for an explicitly requested Anti-slop audit, subject to the user's explicit choice. This project assignment resolves the mode without relying on a global setting or asking again. Apply the skills within the approved brief, the owning application's design system and these project rules. Honor explicit user decisions and resolve conflicts under Applicability and conflicting examples above.
+- Apply `frontend-design` when the task calls for UI design, or assign it to a frontend writer when one is delegated. For UI work, apply Anti-slop core (`antislop`), `antislop-ui` and any applicable specialty. Use `antislop-human` for accessibility and interaction, `antislop-layoutmobile` for responsive layout and touch targets, `antislop-copywriting` for user-facing copy, and `antislop-code` for code comments. On non-UI work, apply only guidance relevant to the requested copy or comment work, with Anti-slop core when using its specialties. Agents read these `SKILL.md` files directly from the checkout.
+- An independent reviewer may use the same guidance for read-only acceptance. Writing an authorized audit artifact or implementing approved findings is implementation work for the primary agent or an assigned writer.
+- Use Anti-slop `during` for new work and `after` for an explicitly requested Anti-slop audit, subject to the user's explicit choice. This project assignment resolves the mode without relying on a global setting or asking again. Apply the skills within the approved brief, the owning application's design system and these project rules. Honor explicit user decisions and resolve conflicts under Applicability and conflicting examples above.
 
 ### Consistency decisions and final review
 
@@ -104,19 +104,19 @@ Do not trust sweeping analysis without verifying it against the current tree. In
 - For one coordinated feature team, use one feature branch and shared checkout in the repository root by default so existing dependencies and build caches remain available. Frontend and Backend may edit disjoint assigned files concurrently under the shared-checkout ownership rules below; parallel agents alone do not require separate branches or worktrees.
 - Concurrent distinct features need separate branches and checkouts; one checkout cannot hold two branches simultaneously. Use worktrees when actual concurrent editing needs different branches, incompatible toolchain/dependency state needs isolation, or the host requires isolated execution. State the concrete reason before creating one. If only one checkout is requested, serialize feature-writing phases and save each feature before switching branches; do not duplicate a Rust build environment merely to parallelize roles. Work size alone does not require a worktree.
 - Every worktree owns a distinct branch. Never check out or mutate another session's branch or remove a worktree until its owner is finished and its working tree is clean.
-- For SchoolOrbit development work under the automatic workflow above, this project's standing preference authorizes bounded subagent delegation under `Agent roles and coordination`; do not request separate permission for each assignment or require an explicit skill invocation. Prefer parallel work when independent tasks justify coordination. Every implementation task retains a Senior, delegated writer, independent Reviewer and independent QA under those rules, regardless of size.
+- For SchoolOrbit development work under the automatic workflow above, this project's standing preference authorizes bounded optional subagent delegation and the required independent review of high-risk changes under `Agent roles and coordination`; do not request separate permission for each assignment or require an explicit skill invocation. The primary agent implements routine work itself; use parallel writers only when independent tasks justify the coordination.
 - Delegation preserves the user's requested outcome and authorization. A read-only review remains read-only; assigning agents does not authorize additional implementation, PR delivery, merge or production operations beyond that scope. Outside this project workflow, follow the user's delegation instructions.
-- Bounded changes use the approved short design in chat and do not create a plan artifact. Large, high-risk, or architectural changes require the approved design/specification and implementation plan described in this file; preserve progress with checkpoint commits on their feature branch under the draft workflow below.
-- Before final acceptance, readiness and integration, the Senior fetches `origin` and checks `git merge-base --is-ancestor origin/main HEAD`. A fresh local `main` alone does not prove that the feature contains latest main. If the feature is behind or diverged, pause writers and source-mutating tools, obtain their acknowledgements, save their work and require a clean tree before the Senior merges `origin/main` into the feature branch. Assign semantic conflict resolution to a writer under the Senior's Git ownership; the Senior does not edit the resolution itself. Inspect the integrated result, repeat affected review and focused/matrix checks, push the updated candidate and re-establish the latest-main `Pipeline gate`.
+- Bounded changes use the approved short design in chat and do not create a plan artifact. Large, high-risk, or architectural changes require the approved design/specification and implementation plan described in this file; preserve progress with checkpoint commits on their feature branch under the draft workflow below. For this requirement, judge risk by consequence, such as irreversible data change, security or tenant exposure, or production cutover; membership in the review list of `Independent review of high-risk changes` alone neither requires nor waives these artifacts.
+- Before final acceptance, readiness and integration, the primary agent fetches `origin` and checks `git merge-base --is-ancestor origin/main HEAD`. A fresh local `main` alone does not prove that the feature contains latest main. If the feature is behind or diverged, pause any delegated writers and source-mutating tools, obtain their acknowledgements, save their work and require a clean tree before the primary agent merges `origin/main` into the feature branch and resolves semantic conflicts at their owners. Inspect the integrated result, repeat affected review and focused/matrix checks, push the updated candidate and re-establish the latest-main `Pipeline gate`.
 - Verification evidence names the tested Git tree, affected source/configuration/test inputs, and relevant test environment, not just a branch name or commit hash. Reuse a completed result after documentation-only or unrelated-owner changes only after confirming its relevant inputs and environment are unchanged; record that comparison and verify the newly changed scope. After a conflict-free merge from an unchanged base, identical feature and integrated root tree object IDs establish source equality. Do not rerun checks only because the branch or commit hash changed.
 - When the base advances, conflicts are resolved, or the candidate changes, inspect the diff and rerun checks whose relevant inputs or environment changed. Also rerun incomplete or failed required coverage. Changes to the toolchain, dependencies, generators or external test fixtures invalidate affected evidence. GitHub Actions triggered by a push remain separate CI and deployment verification; they do not require duplicating an already-valid local suite immediately before the push.
 - For authorized implementation delivery, push the first meaningful reviewable commit and open/attach one draft PR early, then update that same PR throughout the feature. A draft may precede completed implementation, local verification and final review; record failed, pending and unrun checks honestly. Do not invent empty commits, unrelated scaffolding or new status documents merely to open a PR, and honor local-only or no-push requests.
 - Save and push checkpoints at useful milestones (for example, the API boundary, UI flow or regression coverage), before a risky change, or at a handoff/interruption. Use descriptive commits and inspect staged paths/content before saving; checkpointing does not waive secret, data-preservation or migration rules. Do not wait for the entire feature or rerun the full verification matrix merely to save progress. Record the checkpoint identity, remaining work and actual check status in task/PR state.
-- In a shared checkout, the Senior arranges a brief checkpoint barrier: all writers and source-mutating tools pause and acknowledge the pause before staging/committing. Include only the agreed checkpoint paths, preserve other unfinished edits, inspect the staged diff and run `git diff --cached --check`. After the push, notify agents of the new HEAD and resume their assignments. This temporary pause is separate from final review/QA acceptance.
-- Before marking the PR ready, finish the requested implementation, update from main if necessary, reconcile independent review, and pass all applicable local checks under section 11. A checkpoint or passing draft Pipeline gate is not proof of implementation/test completion. Keep incomplete or failing work in draft.
+- When delegated writers share the checkout, the primary agent arranges a brief checkpoint barrier: all writers and source-mutating tools pause and acknowledge the pause before staging/committing. Include only the agreed checkpoint paths, preserve other unfinished edits, inspect the staged diff and run `git diff --cached --check`. After the push, notify agents of the new HEAD and resume their assignments. This temporary pause is separate from final review acceptance.
+- Before marking the PR ready, finish the requested implementation, update from main if necessary, reconcile any required or requested independent review, and pass all applicable local checks under section 11. A checkpoint or passing draft Pipeline gate is not proof of implementation/test completion. Keep incomplete or failing work in draft.
 - Feature branches may contain multiple focused or checkpoint commits. Integrate an approved feature into `main` with a merge commit that preserves both parent histories and the feature's commits. Use GitHub's `Create a merge commit` / API `merge_method: merge`; do not squash, rebase or fast-forward the feature into main. This preserves the branch-to-main connection in the commit graph.
 - Repository settings must allow merge commits and disable squash/rebase merges. Main protection must permit merge commits (no required linear history) while retaining PR, latest-main Pipeline gate, up-to-date branch and other existing protections. Verify these settings before the transition PR becomes ready; if administrative access is unavailable, report that blocker and keep it in draft. Follow `docs/OPERATIONS.md` for the first merge while main still has the previous controller.
-- Every change enters `main` through a pull request. Do not push directly to `main` or force-push shared branches. The Coordinator owns draft creation, checkpoint pushes and readiness changes within the user's delivery scope; opening a draft does not add merge or deployment authority.
+- Every change enters `main` through a pull request. Do not push directly to `main` or force-push shared branches. The primary agent owns draft creation, checkpoint pushes and readiness changes within the user's delivery scope; opening a draft does not add merge or deployment authority.
 - Trusted team collaborators with write access use automatic merge commits after the stable `Pipeline gate` succeeds; human approval is not mandatory. External/fork PRs are never auto-merged.
 - The merge controller/protection serializes integration, rechecks latest `main`, validates the merged candidate and leaves stale branches blocked until their team updates and retests them. If another feature merges meanwhile, repeat the fetch, ancestry check, update and affected revalidation; never use a blind untested GitHub update-branch action, force push or protection bypass. A cached compiler output or an unverified local report cannot authorize merge or deployment; the stable `Pipeline gate` remains the integration authority.
 - Independent developer sessions own distinct branches/worktrees; agents coordinated on one feature use the shared-checkout policy above. Cancel superseded PR checks when appropriate, but never cancel an active production deployment or migration. Preparation may run concurrently; all School/Admin production changes and provisioning share `schoolorbit-production`.
@@ -124,141 +124,117 @@ Do not trust sweeping analysis without verifying it against the current tree. In
 
 ### Agent roles and coordination
 
-The primary agent is the current host session; subagents are children created through its actual
-delegation tools. The primary agent acts as Senior/Coordinator: it reads, analyzes and diagnoses,
-owns technical direction, agreed contracts, task assignments, Git/integration and final acceptance within the
-user's scope. Every implementation task, however small, uses a separate delegated writer,
-a separate read-only Reviewer and a separate QA/Verifier, neither of whom wrote the candidate.
-This includes text, documentation, workflow and test edits. The Senior does not write tracked
-source, configuration, tests or documentation, including workflow changes and failure repairs.
-Assign writers matching the affected owners; do not create a Backend writer for frontend-only work.
-The Senior resolves cross-owner decisions and assigns corrections to writers; it must not take over
-edits or treat a child report as final acceptance. Scale model effort and checks to impact, and do
-not add pointless tests for trivial text. Explanatory/read-only questions do not need writers.
-Explicit newer user instructions and higher-priority host requirements still apply. If subagents
-are unavailable, report the concrete blocker; never silently substitute inline roles or claim
-that one identity provided independent acceptance. These are responsibilities, not eight mandatory
-simultaneous processes; open only roles with useful work.
+The primary agent is the current host session. It analyzes, records the working agreement,
+implements, verifies, owns Git/integration and gives final acceptance within the user's scope.
+It makes routine implementation edits itself, including text, documentation, workflow and test
+edits; a separate writer is not required. Subagents are optional children created through the
+host's actual delegation tools for bounded work that benefits from fresh context or parallelism.
+Explanatory/read-only questions do not create implementation work. Explicit newer user instructions
+and higher-priority host requirements still apply.
 
-Before assigning work, identify independently useful outcomes, their owners, prerequisite
-decisions and completion criteria. Delegate only ready tasks; a consumer may investigate in
-parallel, but dependent implementation waits for the agreed contract or provider output.
-Use the existing task/plan state to record assignments, dependencies and blocked/completed
-status. The Senior can advance independent analysis and coordination while writers work.
+#### Model and reasoning effort
 
-Use optional specialists at the decision they inform, within the phase/concurrency budget below:
-Explorer investigates before ownership assignment and task splitting when the root cause or owner
-is unclear. Data/Migration assesses the timeline, preservation and recovery before schema,
-migration, backfill, deletion or data-ownership decisions. Pipeline participates during planning
-for build, deployment, proxy, secrets or CI work and returns for applicable final verification.
-Inspect their outputs before dependent decisions and implementation proceed; these roles are not
-an additional mandatory roster for every task.
+The user selects the primary session's model and reasoning effort; a skill or agent cannot change
+its own. The routine recommendation for this repository is the most capable model the host offers
+(for example Claude Opus in Claude Code) at high effort. Scale effort to the work:
 
-| Role | Responsibility | Default model | Reasoning |
-| --- | --- | --- | --- |
-| Senior/Coordinator | Architecture, scope, shared contracts, assignment, integration, final evidence and authorized delivery | Current primary session model | High when configurable |
-| Frontend | Owned typed UI, API consumers, loading, accessibility and focused coverage | `gpt-6.2-sol` | Medium by default; high for auth, contracts or complex state; xhigh for particularly complex interacting state, async or realtime races, or unresolved reasoning difficulty |
-| Backend | Owned Rust/service/HTTP changes, authorization, persistence and focused coverage | `gpt-6.2-sol` | High by default; xhigh for complex transaction, concurrency, idempotency, migration preservation or cross-domain architecture reasoning |
-| Rules/Security Reviewer | Independent read-only review of correctness, rules, permissions, secrets, tenant boundaries and the complete integrated diff | `gpt-6.2-sol` | High |
-| QA/Verifier | Independently assess requirements and acceptance criteria, select coverage and run affected owned checks; report commands, candidate tree, environment and results without editing source | `gpt-6.2-sol` | Low for predefined check execution; medium for selecting/analyzing coverage; high for complex authentication, authorization/tenant isolation, security, transactions or data migration validation |
-| Explorer | Read-only implementation/call-site/dependency investigation with file and line evidence | `gpt-6.2-sol` | Low for file/call-site lookup; medium for multi-layer flow tracing or initial architectural investigation |
-| Data/Migration | Migration timeline, preservation, tenant isolation, reconciliation and recovery | `gpt-6.2-sol` | High |
-| Pipeline | Build/cache/change selection, deployment, maintenance and acceptance flow | `gpt-6.2-sol` | High |
+| Work | Recommended effort |
+| --- | --- |
+| File/call-site lookup, running predefined checks, mechanical text edits | Low to medium |
+| Routine UI, endpoints that follow an existing owner pattern, ordinary bug fixes | Medium to high |
+| Default: backend services, multi-file plans, API/permission contracts, authentication | High |
+| Transactions, concurrency, idempotency, migration/data preservation, notification transport, realtime races, cross-domain ownership moves | Xhigh |
+| Diagnosis that has concretely stalled at xhigh | Max, for that diagnosis only |
 
-Use the role defaults as a starting point. The Senior selects a model suited to each assignment
-and prefers the latest version of that model offered by the host, with a supported reasoning level.
-`gpt-6.2-sol` is the routine default. The Senior may choose a different model at the initial
-assignment to meet a capability requirement such as visual analysis or to account for the task's
-risk or complexity.
-For difficult architectural work, high-risk security reviews or consequential data-preservation
-decisions, consider `gpt-6.2-astra` at high or a supported higher reasoning level when offered.
-The Senior may make that choice initially or as evidence emerges during the work.
+- For high-risk work or work in the high or xhigh categories, when the recommended model or effort
+  exceeds the session's known setting, recommend the model/effort switch and wait for the user's
+  choice before those edits; independent work continues meanwhile. Once the user chooses to switch
+  or continue, that choice stands for the task; recommend again only if the work escalates to a
+  higher category. When the model or effort setting is unknown, state the recommendation once
+  before xhigh-category edits and then proceed. Otherwise work continues without a pause. The
+  recommended effort for high-risk work is at least high, even where the table lists lower. Higher
+  effort does not replace evidence, required checks or independent review.
+- The user may enable an advisor model (for example Claude Code `/advisor`). Advisor guidance is
+  advice to the primary agent; it is not independent review and does not replace required checks.
+- For subagents, pass the chosen model/effort through the host's actual spawn controls. Prefer a
+  less costly model for mechanical read-only lookup or predefined check execution, and the most
+  capable offered model for independent review. Record requested settings; do not claim that an
+  unconfirmed setting was applied. Measure any claimed cost or speed improvement.
 
-When multiple models are equally suitable and costs are known, prefer the least costly model
-and apply the version preference to that choice. Measure any claimed cost savings or speed improvements.
+#### Independent review of high-risk changes
 
-For the Senior, recommend the latest offered version of the routine default with high reasoning
-when the user can select the primary session configuration.
-A skill cannot change its own model; retain the current primary model and never spawn a second
-Coordinator merely to simulate changing it. Explicit user model choices override these defaults.
+- High-risk changes require an independent read-only review of the complete candidate diff before
+  the PR becomes ready or, without a PR, before reporting completion. High-risk means a change to
+  authentication, sessions, cookies, CSRF/CORS, permissions or resource authorization; tenant
+  isolation, tenant provisioning or Admin control-plane authentication, provisioning or tenant
+  operations; breaking or authorization-relevant changes to public or generated API/permission
+  contracts; schema, migration, backfill, deletion or data ownership; transactions, concurrency,
+  idempotency, notification delivery or realtime/SSE/Web Push; cross-domain ownership moves or
+  other architectural changes; secrets, PDPA, national IDs or logging of personal data; adding or
+  upgrading dependencies or toolchains; build, deployment, proxy, Maintenance Mode or CI pipeline;
+  raw SQL construction, HTML rendering or sanitization, file upload or storage, outbound requests,
+  cryptography, rate limiting or exposure of personal data in responses; removal or weakening of
+  existing test expectations, snapshots or policy guards; or these rules, the project skill and
+  its metadata or links, the AI entry points and the documentation-policy guards. If the
+  classification is uncertain, treat the change as high-risk.
+- The reviewer is a fresh subagent without inherited or forked conversation context, a separate
+  session or a human who did not write the candidate. Give it the user's requirement, the recorded
+  working agreement, the base and candidate commit/tree IDs, the applicable `.rules` sections and
+  the checks already run, but not the implementer's conclusions about correctness. It reads
+  `.rules` itself, does not edit, and reviews the complete integrated diff for correctness against
+  the requirement, rules compliance, permission and tenant boundaries, secrets/PDPA, data
+  preservation, operational invariants, the working agreement, and the adequacy of tests and
+  coverage against the requirement and acceptance criteria. It reports findings with file/line
+  evidence, severity and required correction.
+- Routine changes, meaning those outside the list above, use the implementer's own final review
+  under `Consistency decisions and final review`. The implementer cannot override the list's
+  classification. The user may still request an independent review for any change.
+- Self-review and advisor guidance never count as independent review. If the host cannot provide
+  an independent reviewer for a high-risk change, treat that as a concrete blocker for readiness:
+  report it and keep the PR in draft; mark it ready only after the user explicitly accepts the
+  missing review. Other authorized work continues.
 
-For Frontend and Backend, xhigh is optional within supported host settings. The Senior may select
-it upfront when evidence establishes the complexity above; a failed attempt at high is not required.
-The Senior may also escalate during work with concrete uncertainty and bounded task context.
-File count alone is not a criterion, and higher reasoning does not replace evidence or required checks.
+#### Optional delegation
 
-Create subagents and pass the chosen model/reasoning through actual spawn controls, such as Codex's
-`spawn_agent` when available. A new chat/thread is not a substitute for a subagent; role text and
-`agents/openai.yaml` cannot create or configure agents. When overrides require fresh context,
-start the child without inherited history and supply the bounded assignment explicitly. Record the requested
-configuration, actual tool-reported settings and any fallback in task state; do not claim an
-unconfirmed setting was applied or describe tool acceptance as independent provider/runtime
-attestation. If a profile is unavailable, use a suitable offered alternative or inherit the primary
-configuration and report the limitation once.
+- Explorer: read-only broad search or call-site/dependency tracing with file and line evidence.
+  The primary agent verifies the claims it acts on.
+- Parallel writers: only for independently useful outcomes with an agreed interface and disjoint
+  files, such as Backend and Frontend after the wire contract is settled. Default to at most two
+  writers. Do not create a Backend writer for frontend-only work.
+- Data/Migration or Pipeline specialists: optional read-only assessment before schema, migration,
+  backfill, deletion, data-ownership, build, deployment, proxy, secrets or CI decisions.
+- Give every child a bounded assignment: outcome, base tree, allowed paths and read-only or writer
+  status, agreed interface, applicable `.rules` sections, focused checks and expected deliverable.
+  Include current user decisions and constraints and completion criteria; do not assume inherited
+  conversation holds the latest rules or decisions. Children read `.rules` themselves, run focused
+  checks only while their inputs are stable, and do not start further agents. They do not stage,
+  commit or push, except commits on an assigned isolated worktree branch. They never open/update
+  PRs, merge, run workflows or trigger production operations. Their reports are handoffs; the
+  primary agent inspects them before dependent work proceeds. Record delegations, dependencies
+  and blocked/completed status in task state.
 
-Bound escalation to the cause of uncertainty: investigate missing evidence at the authoritative
-files, call sites or observed behavior; route environment/access failures to Pipeline when useful,
-respecting the user's authorization and credential boundaries. Higher reasoning cannot supply
-missing evidence or access. For reasoning difficulty, raise supported reasoning or reassign to a
-more capable offered model when concrete uncertainty, risk or stalled diagnosis warrants it.
-Update the bounded assignment and revalidate affected evidence; do not repeat blind guesses.
-QA selects and assesses coverage against requirements and acceptance criteria independently of
-the writer's test list. QA reports failures to the Senior; diagnosis and fixes return to the
-implementation owner, with separate Reviewer and QA acceptance preserved.
+#### Shared checkout, Git and build ownership
 
-- Default parallel work to 2–4 active agents including the Coordinator, at most two implementation
-  writers, and the host's lower concurrency limit. Use phases rather than opening the whole roster:
-  Senior + one relevant writer (or Frontend + Backend for independent full-stack implementation),
-  then Senior + Reviewer + QA/Verifier
-  for the frozen candidate. Reuse a role's agent for follow-up within its configuration; changing
-  the role label alone does not change the model. One implementation owner does not remove the
-  independent final review and QA requirement above.
-- Before delegation, record the tested base, task, assigned branch/worktree, allowed paths,
-  dependencies, protected shared files, focused checks and expected deliverable in chat/task state.
-  Every child reads `.rules` and relevant canonical docs itself. Give only the needed context;
-  do not assume inherited conversation includes the latest rules or user decisions.
-- The Coordinator owns the delegation budget, spawning, dependency order and reassignment.
-  Children report newly discovered work rather than starting unassigned agents. While a child
-  works, the Coordinator advances independent work without duplicating that assignment.
-  If an output is blocked, missing or incorrect, revise or reassign its bounded task before
-  starting dependent work; do not silently treat partial completion as an agreed interface.
-- If the host lacks subagent tools, report the concrete implementation blocker and available
-  read-only progress; do not simulate separate writer, Reviewer or QA identities inline.
-  Host instructions and actual supported controls take precedence over role preferences.
-- In a shared checkout, assign non-overlapping file ownership before writers start. Frontend and
-  Backend can work concurrently within their assigned files; stop the affected assignment and
-  notify the Coordinator before crossing a boundary or touching another owner's changes. Never
+- In a shared checkout, assign non-overlapping file ownership before parallel writers start.
+  Writers stop and report before crossing a boundary or touching another owner's changes. Never
   overwrite or revert another agent's work. Separate directories alone are not an ownership map.
 - Shared files, generated contracts/locks, router composition, migration numbering and aggregate
-  commands have one designated owner. The Coordinator serializes their changes and generators,
-  dependency installation and broad formatters. Writers may use scoped formatters on owned files;
-  no repository-wide rewrite or shared-output mutation runs while another writer depends on it.
-- The Coordinator alone performs Git mutations in the shared checkout: staging, commits, branch
-  switches, merges, stash/reset/clean, rebase and push. Children deliver owned changed paths,
-  relevant checks and findings in place, without staging or committing other writers' files.
-  If isolation is needed, record the assigned worktree/branch and integrate its commits only after
-  the owner finishes; a separate worktree does not make conflicting edits safe to integrate.
-- Explorer and Reviewer are read-only. Verifier may produce ignored test/build outputs and owned
-  disposable fixtures, but does not fix source, install/update dependencies, run generators that
-  change tracked files, or merge. Findings go to the Senior, who assigns diagnosis and fixes to
-  the designated writer.
-- Only the Coordinator reconciles shared changes or integrates isolated commits, manages shared Git state, opens/updates
-  PRs, authorizes readiness or triggers production operations. Child completion is evidence for
-  integration, not permission to push main, deploy or claim the full feature complete.
+  commands have one designated owner, the primary agent by default. It serializes their changes,
+  generators, dependency installation and broad formatters. Writers may use scoped formatters on
+  owned files; no repository-wide rewrite runs while another writer depends on the tree.
+- The primary agent alone performs Git mutations in the shared checkout: staging, commits, branch
+  switches, merges, stash/reset/clean, rebase and push. If isolation is needed, record the assigned
+  worktree/branch and integrate its commits only after the owner finishes.
 - Assign one Rust build/verification owner at a time. Reuse the existing compatible Cargo target
   sequentially; never run concurrent Cargo processes against it or create per-agent targets merely
   to evade serialization. Keep compiler job parallelism within the machine's available memory.
-  Sharing a checkout avoids duplicate dependency/target disk usage but does not bound compiler RAM.
-  Run focused checks only while their relevant source/configuration inputs are stable. Independent
-  database test jobs use distinct disposable databases; reuse compiled outputs only with compatible
-  toolchain, profile and dependency state.
-- For every implementation change, including text and single-writer work, freeze the candidate
-  tree and dispatch the separate read-only Rules/Security Reviewer and QA/Verifier in parallel
-  when independent, with proportional checks. Source changes invalidate affected review/test results;
-  freeze again and rerun affected checks. Review must cover the complete integrated diff.
-- In the shared checkout, wait for every writer and source-mutating tool to finish before the
-  Coordinator stages/freezes the complete candidate and dispatches final review and QA. Keep those
-  inputs unchanged until both finish; a child cannot treat the live shared tree as its own commit.
+  Independent database test jobs use distinct disposable databases; reuse compiled outputs only
+  with compatible toolchain, profile and dependency state.
+- Run focused checks only while their relevant source/configuration inputs are stable.
+- Wait for every writer and source-mutating tool to finish before freezing the candidate for
+  independent review, and keep its inputs unchanged until the review finishes. Source changes
+  invalidate affected review/test results; freeze again and rerun affected checks. Review must
+  cover the complete integrated diff.
 - Handoffs report commit/tree IDs, changed paths, checks actually run, results, findings and remaining
   uncertainty. On compaction/resume, reread current rules and revalidate task/base/ownership/results.
   Keep incomplete checks or unresolved blocking findings in draft; never invent a passing result.
@@ -267,50 +243,51 @@ implementation owner, with separate Reviewer and QA acceptance preserved.
 
 ### Reports, failure recovery and completion
 
-- Child reports are handoffs to the Senior, not user-facing task completion. Include the assigned
-  outcome, changed paths or read-only findings, candidate/inputs, actual commands and results,
-  problems encountered, their known causes, remaining work and uncertainty. Keep role and actual
-  model/reasoning settings in task state. The Senior reconciles reports and assigns the next action;
-  do not forward a child's final answer as the whole task's final answer.
-- A failed required check or blocking review finding starts a repair loop: reports go to the
-  Senior, who diagnoses the issue and assigns the correction to the responsible writer, inspects
-  the proposed correction, freezes the new candidate,
-  and obtains affected review and QA again. Continue until the required checks pass and blocking
-  findings are resolved, or a concrete blocker genuinely prevents authorized progress. Escalate
-  the model/reasoning or reassign the correction when diagnosis stalls; do not repeat guesses
-  or let the Senior silently edit files itself. QA never fixes source; Reviewer acceptance and
-  QA acceptance remain separate.
+- Subagent reports are handoffs to the primary agent, not user-facing task completion. Include the
+  assigned outcome, changed paths or read-only findings, candidate/inputs, actual commands and
+  results, problems encountered, their known causes, remaining work and uncertainty. Do not forward
+  a child's final answer as the whole task's final answer.
+- A failed required check or blocking review finding starts a repair loop: the primary agent
+  diagnoses the cause, fixes it at its authoritative owner, reruns affected checks and, for a
+  high-risk change, obtains affected independent review again. Continue until the required checks
+  pass and blocking findings are resolved, or a concrete blocker genuinely prevents authorized
+  progress. Recommend raising effort or a more capable model when diagnosis stalls; do not repeat
+  guesses. Reviewers never fix source; review acceptance stays separate from the implementer. A
+  blocking finding is closed only by a correction that independent review re-checks or by the
+  user's explicit decision; record any rejected finding and its rationale in the PR.
 - A failure existing on main is not by itself a reason to stop. Reproduce and bound its impact;
   fix related or delivery-blocking defects when the correction is bounded, reversible and within
-  the requested outcome, even if the failing file was not initially assigned. The Senior revises
-  file ownership before edits and reruns affected checks. Do not expand into unrelated remediation,
-  weaken tests, disable checks or narrow coverage to hide a required failure.
+  the requested outcome, even if the failing file was not initially in scope. Rerun affected
+  checks. Do not expand into unrelated remediation, weaken tests, disable checks or narrow coverage
+  to hide a required failure.
 - A draft PR preserves progress while work continues; it is not a stopping condition. Report
   failures and pending work in progress updates while advancing independent authorized work.
   Pause dependent work only for a concrete blocker such as unavailable access/environment or a
-  necessary decision changing product behavior, a public contract, data safety or approved scope.
+  necessary decision changing product behavior, a public contract, data safety or approved scope,
+  or a model/effort switch recommendation awaiting the user's choice.
   Explain the failed step, attempted diagnosis/fixes, impact and exact missing input or decision.
   A failed test, child report or pre-existing defect alone does not justify ending the turn.
 - Ordinary implementation requests include PR delivery and eligible trusted-team integration
-  under the existing gates unless the user restricts delivery. After local acceptance, mark the
-  PR ready and track CI and automatic merge to a verified terminal result; do not ask again for
+  under the existing gates unless the user or host restricts delivery. After local acceptance, mark
+  the PR ready and track CI and automatic merge to a verified terminal result; do not ask again for
   an already-authorized merge or end with only "waiting for merge". If main advances, update and
   revalidate affected inputs; investigate failed CI/controller runs rather than bypassing gates.
   Follow any selected main Pipeline deployment and required acceptance to their terminal result
   within the existing delivery scope. Do not invent a deployment when the planner selects none.
   A real access, host or external-service blocker may require a truthful blocked handoff instead.
-- The Senior ends with a concise user-facing summary: what changed and its user-visible result;
-  which role did what and actual model/reasoning settings or fallbacks; problems encountered,
-  known causes and resolutions; checks actually run and their results; PR/merge and applicable
-  deployment/acceptance status; remaining blockers, limitations or work. State unresolved causes
-  as unknown, and say when no problems were encountered. Keep this in chat and the PR, not a new
-  tracked completion-report file. A blocked handoff must not claim the task is complete.
+- The primary agent ends with a concise user-facing summary: what changed and its user-visible
+  result; the actual model/reasoning settings or fallbacks used and which subagents ran; whether
+  independent review ran; problems encountered, known causes and resolutions; checks actually run
+  and their results; PR/merge and applicable deployment/acceptance status;
+  remaining blockers, limitations or work. State unresolved causes as unknown, and say when no
+  problems were encountered. Keep this in chat and the PR, not a new tracked completion-report
+  file. A blocked handoff must not claim the task is complete.
 
 ### Local verification and GitHub delivery
 
 - Before opening or updating a ready PR, run the impact-based checks selected under section 11 on the developer's machine. Use focused owning commands or explicit pipeline scopes that match the affected behavior and consumers; the automatic application's entire suite is not mandatory for every edit. Record the scope rationale, exact commands, results and any missing environment in the PR; an unrun or cancelled check must not be reported as passing.
 - GitHub runs planning, selected release builds and deployment only. Do not add unit, database, architecture, lint, type-check or browser E2E suites to Actions, and do not implement local receipt uploads, signatures, registered verifiers or test-result attestations. The `Pipeline gate` proves planning/build success, not local test execution.
-- Each independent developer session owns its branch/worktree and disposable fixtures; a coordinated feature team may share its checkout under the ownership policy above. The Senior fetches `origin` and checks that `origin/main` is an ancestor of feature HEAD before final acceptance, readiness and integration, following the update/revalidation procedure above. When main advances, update the feature branch and rerun affected suites and review before making the PR ready; the merge controller must never update a branch or silently substitute untested source.
+- Each independent developer session owns its branch/worktree and disposable fixtures; a coordinated feature team may share its checkout under the ownership policy above. The primary agent fetches `origin` and checks that `origin/main` is an ancestor of feature HEAD before final acceptance, readiness and integration, following the update/revalidation procedure above. When main advances, update the feature branch and rerun affected suites and review before making the PR ready; the merge controller must never update a branch or silently substitute untested source.
 - Trusted same-repository team PRs may auto-merge with a merge commit after the latest-main `Pipeline gate` succeeds, with no mandatory human approval. Keep incomplete or failing work in draft; external/fork work needs maintainer-owned local verification before integration.
 - Production readiness, tenant migrations, deployed browser/asset acceptance, authenticated proxy smoke and universal Maintenance Mode remain mandatory deployment gates. They verify the actual deployed artifacts and environment after selected builds; local tests do not replace them.
 
@@ -1158,8 +1135,8 @@ npm run test:api-contracts
 
 - When approved behavior is unchanged, including a refactor, fix the production cause of a regression instead of editing expected results to match broken output.
 - Test edits are valid for an approved behavior/contract change, an evidenced faulty or brittle test, or an environment/fixture defect. Retain equivalent-or-stronger coverage. Correct justified implementation-detail checks to the observable contract; legitimate test fixes are allowed.
-- The writer records the old and new requirement and why each expectation, fixture or snapshot change is valid, with a reproducer and before/after evidence where feasible. Include this rationale in the PR, including existing workflow guards changed because an approved policy intentionally changed.
-- The Reviewer independently assesses test changes against requirements and evidence. QA checks actual outcomes and regression detection; a green check alone does not establish correctness.
+- The implementer records the old and new requirement and why each expectation, fixture or snapshot change is valid, with a reproducer and before/after evidence where feasible. Include this rationale in the PR, including existing workflow guards changed because an approved policy intentionally changed.
+- Independent review, when required or requested, assesses test changes against requirements and evidence. Verification checks actual outcomes and regression detection; a green check alone does not establish correctness.
 - Never remove cases, weaken assertions, disable/skip required checks, blindly bless snapshots, add retries or narrow coverage merely to get green. Repair the cause or report a genuine blocker under the recovery policy.
 
 ### Selecting verification scope
