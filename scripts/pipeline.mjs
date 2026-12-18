@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync, appendFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { classify, changes, components, git, makePlan, suites } from './lib/pipeline-policy.mjs';
+import { classify, changes, components, git, inputHash, makePlan, prebuildSelection, suites } from './lib/pipeline-policy.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -44,6 +44,16 @@ function verifyPermissionRegistryDependencies({ packages }) {
   }
 }
 
+// A PR plans only. Same-repository PRs may also prebuild selected backend images
+// when the owner variable enables it; main adopts them after provenance checks.
+function pullRequestPlan(head, base, config) {
+  const files = changes(root, base, head);
+  const enabled = process.env.PREBUILD_ENABLED === 'true' && process.env.PREBUILD_SAME_REPOSITORY === 'true';
+  const prebuild = enabled ? prebuildSelection(files) : [];
+  const hashes = Object.fromEntries(prebuild.map((part) => [part, inputHash(root, head, part, config[part] || {})]));
+  return { schemaVersion: 1, sha: head, tree: git(root, 'rev-parse', 'HEAD^{tree}'), base, ...classify(files), build: [], prebuild, hashes };
+}
+
 try {
   if (command === 'plan') {
     const head = git(root, 'rev-parse', 'HEAD');
@@ -55,13 +65,13 @@ try {
     };
     const plan = option('--release', '')
       ? makePlan({ root, head, base, state: stateFile ? JSON.parse(readFileSync(stateFile, 'utf8')) : null, scope: option('--scope', 'auto'), publicConfig: config })
-      : { schemaVersion: 1, sha: head, tree: git(root, 'rev-parse', 'HEAD^{tree}'), base, ...classify(changes(root, base, head)), build: [] };
+      : pullRequestPlan(head, base, config);
     if (process.env.GITHUB_RUN_ID) { plan.runId = process.env.GITHUB_RUN_ID; plan.attempt = Number(process.env.GITHUB_RUN_ATTEMPT); }
     const output = option('--output', '');
     if (output) writeFileSync(output, JSON.stringify(plan));
     else process.stdout.write(`${JSON.stringify(plan, null, 2)}\n`);
     if (process.env.GITHUB_OUTPUT) {
-      appendFileSync(process.env.GITHUB_OUTPUT, `plan=${JSON.stringify(plan)}\nverify=${JSON.stringify(plan.verify)}\nbuild=${JSON.stringify(plan.build)}\ndeploy=${JSON.stringify(plan.deploy)}\n`);
+      appendFileSync(process.env.GITHUB_OUTPUT, `plan=${JSON.stringify(plan)}\nverify=${JSON.stringify(plan.verify)}\nbuild=${JSON.stringify(plan.build)}\ndeploy=${JSON.stringify(plan.deploy)}\nprebuild=${JSON.stringify(plan.prebuild || [])}\n`);
     }
     if (plan.reasons && process.env.GITHUB_STEP_SUMMARY) {
       const rows = components.map(part => `| ${part} | ${plan.deploy.includes(part) ? 'deploy' : 'reuse accepted'} | ${plan.reasons[part].join(', ') || 'accepted inputs unchanged'} |`);

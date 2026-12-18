@@ -1,6 +1,6 @@
 # PR-prebuilt backend-school image
 
-Status: draft for the owner's approval (2026-12-18). Not approved; no implementation yet.
+Status: approved by the owner on 2026-12-18. Implementation plan: [plan](../plans/2026-12-18-pr-prebuilt-backend-image.md).
 
 ## Problem
 

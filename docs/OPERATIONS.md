@@ -1069,8 +1069,10 @@ are callable component implementations, with no separate push or manual writers.
 
 The flow is `plan → selected artifact preparation → Pipeline gate → production lock
 → recheck main/baselines → read-only private preflight → universal maintenance → selected deployment → readiness/acceptance
-→ publish accepted baselines → open maintenance`. PRs only plan affected scopes and require an up-to-date main base. Main builds selected immutable
-images and frontend bundles. Test suites execute on developer machines before a ready PR, as described
+→ publish accepted baselines → open maintenance`. PRs plan affected scopes and require an up-to-date main base;
+when enabled, same-repository PRs also prebuild the School backend image (see
+[PR-prebuilt backend image](#pr-prebuilt-backend-image)). Main builds or adopts selected immutable
+images and builds frontend bundles. Test suites execute on developer machines before a ready PR, as described
 in [Testing](./TESTING.md); GitHub neither runs those suites nor imports local test results.
 All production mutations, including Admin and tenant provisioning, share `schoolorbit-production`
 with cancellation disabled. Cloudflare Workers Builds must remain disconnected from the managed
@@ -1242,6 +1244,52 @@ Pipeline gate pass, a maintainer merges this transition PR with `Create a merge 
 team PRs use the updated controller automatically. Do not bypass PR/status checks or rewrite old
 history to add graph connections. If repository administration is unavailable, keep the transition
 PR in draft and report the exact settings that remain unverified or unapplied.
+
+### PR-prebuilt backend image
+
+The repository variable `PR_BACKEND_PREBUILD_ENABLED=true` moves the School backend compile from
+after merge to the PR. When the variable is unset, PRs only plan and main always builds.
+
+- **PR side.** A same-repository PR whose changes select the `backend-school` runtime owner, and
+  touch no pipeline control path, plans a `prebuild` component and its input hash. The
+  `Prebuild backend-school` job is the only PR job with `packages: write`. It builds through the
+  unchanged [backend recipe](../.github/actions/build-backend-image/action.yml), reads the
+  main-owned BuildKit cache without exporting it, and pushes only the run-owned tag
+  `pr-<run>-<attempt>`. It then uploads a `pr-image-backend-school` manifest (input hash, digest,
+  PR head, run and attempt). If an earlier successful run of the same head already published a
+  matching image, the job skips the build. A selected prebuild must succeed before
+  `Pipeline gate` passes, so merging waits for it. Fork PRs never run it.
+- **Main side.** Before the exact-input lookup, preparation runs
+  [`pipeline-pr-image.mjs adopt`](../scripts/lib/pipeline-pr-image.mjs). It tags
+  `input-<hash>` from the PR digest only when all of these hold:
+  - main is a two-parent merge of an up-to-date PR head;
+  - that head changed no control path (the policy's `control` pattern);
+  - exactly one merged same-repository PR has that head and merge commit;
+  - a successful `pull_request` Pipeline run of exactly that head has a successful gate and
+    prebuild job in its latest attempt;
+  - that run's unexpired manifest matches the run, attempt, head and main's freshly planned
+    input hash;
+  - the image's `org.schoolorbit.input-hash` label matches.
+
+  Any miss writes `adopted=false` with a reason (`already-prepared`, `not-a-merge`,
+  `branch-not-up-to-date`, `control-paths`, `pull-request`, `no-verified-build` or `image-label`),
+  and main builds normally. API, git and registry errors fail the step. The release path,
+  manifests and acceptance are unchanged.
+- **Trust boundary.** An unchanged control path means the PR run executed main's own
+  orchestration, and the input hash covers everything it compiled. Requiring the exact merged
+  head prevents an earlier head with different workflows from supplying the digest. Write
+  collaborators remain trusted as before: they already merge without required approval, and a
+  PR workflow could already request package write. Verifying the provenance of every `input-*`
+  tag is separate follow-up work.
+- **Caches.** An adopted release compiles nothing on main. The non-blocking `cache-refresh` job
+  rebuilds after a successful release with main cache exporters and publishes no image, so
+  later PR builds keep reading current main caches. Its failure never fails a release.
+- **Retention.** GHCR retention deletes versions tagged only `pr-<run>-<attempt>` once they are
+  older than 14 days. An adopted version also carries `input-<hash>` and follows the newest-N
+  release rule.
+- **Effect.** A PR build that finishes before merge removes the 6–10 minute backend
+  preparation from the post-merge path. A PR marked ready right after its last push still waits
+  for that build before merging.
 
 ### Build, deployment timing, and image retention
 

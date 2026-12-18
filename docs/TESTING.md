@@ -77,7 +77,8 @@ it performs no browser or network execution. Run affected browser workflows loca
 by the change-type matrix; discovery alone is not browser coverage.
 
 GitHub runs `plan → selected build → Pipeline gate → selected deployment → deployed acceptance`.
-PRs only plan their scope and require an up-to-date base. Main builds selected immutable artifacts
+PRs plan their scope and require an up-to-date base; when enabled, same-repository PRs also prebuild
+the School backend image for main to adopt. Main builds or adopts selected immutable artifacts
 using release caches, then deploys under the production lock. GitHub does not run unit/database/
 architecture/lint/type/E2E suites, receive local results or refresh compiled test snapshots.
 Record local commands and results in the PR for the team; Pipeline does not certify those results.
@@ -100,7 +101,11 @@ For a bounded change to the team merge controller, run `node --test scripts/test
 and the documentation-policy suite. The controller test's fake GitHub API verifies that the eligible
 PR is merged with `merge_method: merge` and the exact gated head, dispatches the main Pipeline, and
 rejects stale or behind branches without mutating their source. Trigger changes also run the
-workflow guards in `frontend-school/tests/static/school-release-deployment.test.mjs`. Repository method/protection settings and the
+workflow guards in `frontend-school/tests/static/school-release-deployment.test.mjs`.
+For PR prebuild or adoption changes, run `node --test scripts/tests/pipeline-pr-image.test.mjs`:
+it uses a real Git merge fixture with fake `gh`/`docker` to check every adoption refusal and the
+same-head reuse. Also run the retention suite `scripts/tests/prune-ghcr-versions.test.mjs` and the
+workflow guards above. Repository method/protection settings and the
 first-controller transition require the separate checks in [operations](./OPERATIONS.md).
 
 For backend network changes, run `bats scripts/tests/installer/network_remote.bats`

@@ -682,6 +682,24 @@ test('planning or selected artifact failure blocks the stable gate for every rel
 		}).status,
 		0
 	);
+	// A selected PR prebuild must succeed; an unselected one may be skipped.
+	const pr = { ...good, BUILDS: '[]', PREPARE_RESULT: 'skipped', PREBUILDS: '["backend-school"]' };
+	assert.equal(
+		spawnSync('bash', ['-eu', '-c', script], { env: { ...pr, PREBUILD_RESULT: 'success' } }).status,
+		0
+	);
+	for (const status of ['failure', 'cancelled', 'skipped', 'timed_out', ''])
+		assert.notEqual(
+			spawnSync('bash', ['-eu', '-c', script], { env: { ...pr, PREBUILD_RESULT: status } }).status,
+			0,
+			`PREBUILD_RESULT: ${status}`
+		);
+	assert.equal(
+		spawnSync('bash', ['-eu', '-c', script], {
+			env: { ...pr, PREBUILDS: '[]', PREBUILD_RESULT: 'skipped' }
+		}).status,
+		0
+	);
 });
 
 test('PR planning rejects a conflict-free stale branch until its developer updates it', async (t) => {
@@ -1118,6 +1136,55 @@ test('team merge wakes after the PR Pipeline instead of pull_request_target', as
 		'reopened',
 		'synchronize'
 	]);
+});
+
+test('PR prebuilds stay same-repository, run-owned and adopted only before the reuse lookup', async () => {
+	const read = async (file) =>
+		parseYaml(await readFile(path.join(repoRoot, '.github/workflows', file), 'utf8'));
+	const [pipeline, prepare] = await Promise.all([read('pipeline.yml'), read('prepare.yml')]);
+	const prebuild = pipeline.jobs.prebuild;
+	assert.match(prebuild.if, /github\.event_name == 'pull_request'/);
+	assert.match(
+		prebuild.if,
+		/github\.event\.pull_request\.head\.repo\.full_name == github\.repository/
+	);
+	assert.match(prebuild.if, /vars\.PR_BACKEND_PREBUILD_ENABLED == 'true'/);
+	assert.equal(prebuild.name, 'Prebuild ${{ matrix.component }}');
+	assert.deepEqual(prebuild.permissions, { contents: 'read', actions: 'read', packages: 'write' });
+	const build = prebuild.steps.find(
+		(step) => step.uses === './.github/actions/build-backend-image'
+	);
+	assert.match(
+		build.with.reference,
+		/:pr-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}$/
+	);
+	assert.equal(build.with.cache_to, '');
+	assert.doesNotMatch(JSON.stringify(prebuild), /input-|imagetools create|cache-to/);
+	const plan = pipeline.jobs.plan.steps.find((step) => step.id === 'plan');
+	assert.match(plan.env.PREBUILD_SAME_REPOSITORY, /head\.repo\.full_name == github\.repository/);
+	assert.ok(pipeline.jobs.gate.needs.includes('prebuild'));
+	assert.match(pipeline.jobs.gate.steps[0].run, /test "\$\{PREBUILD_RESULT:-\}" = success/);
+	const writers = Object.entries(pipeline.jobs)
+		.filter(([, job]) => job.permissions?.packages === 'write')
+		.map(([name]) => name)
+		.sort();
+	assert.deepEqual(writers, ['cache-refresh', 'prebuild', 'prepare', 'release']);
+
+	const steps = prepare.jobs.prepare.steps.map((step) => step.name || step.uses);
+	const adoption = prepare.jobs.prepare.steps.find((step) => step.id === 'adoption');
+	assert.ok(steps.indexOf(adoption.name) < steps.indexOf('Find exact reusable OCI inputs'));
+	assert.match(adoption.if, /github\.ref == 'refs\/heads\/main'/);
+	assert.match(adoption.if, /vars\.PR_BACKEND_PREBUILD_ENABLED == 'true'/);
+	assert.equal(adoption.run, 'node scripts/lib/pipeline-pr-image.mjs adopt');
+
+	const refresh = pipeline.jobs['cache-refresh'];
+	assert.equal(refresh['continue-on-error'], true);
+	assert.ok(refresh.needs.includes('release'));
+	assert.match(refresh.if, /needs\.release\.result == 'success'/);
+	const refreshBuild = refresh.steps.find((step) => step.uses === 'docker/build-push-action@v7');
+	assert.equal(refreshBuild.with.outputs, 'type=cacheonly');
+	assert.equal(refreshBuild.with.push, undefined);
+	assert.equal(refreshBuild.with.tags, undefined);
 });
 
 test('historical namespace input is explicit manual-only and validated before maintenance', async () => {

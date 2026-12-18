@@ -53,6 +53,20 @@ const releaseOwners = {
   ]
 };
 
+// PR-built images are adopted only when the PR left pipeline control unchanged,
+// so the build ran main's own orchestration. See docs/OPERATIONS.md.
+export const prebuildComponents = ['backend-school'];
+
+export function controlPathChanged(files) {
+  return files.some((file) => control.test(file));
+}
+
+export function prebuildSelection(files) {
+  if (controlPathChanged(files)) return [];
+  const { deploy } = classify(files);
+  return prebuildComponents.filter((part) => deploy.includes(part));
+}
+
 export function classify(files) {
   const verify = new Set(['documentation']);
   const deploy = new Set();
