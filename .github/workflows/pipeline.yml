@@ -46,6 +46,7 @@ jobs:
       plan: ${{ steps.plan.outputs.plan }}
       build: ${{ steps.plan.outputs.build }}
       deploy: ${{ steps.plan.outputs.deploy }}
+      prebuild: ${{ steps.plan.outputs.prebuild }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -69,6 +70,8 @@ jobs:
           PUBLIC_API_URL: ${{ vars.BACKEND_ADMIN_URL }}
           BACKEND_SCHOOL_URL: ${{ vars.BACKEND_SCHOOL_URL }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          PREBUILD_ENABLED: ${{ vars.PR_BACKEND_PREBUILD_ENABLED }}
+          PREBUILD_SAME_REPOSITORY: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
         run: |
           set -euo pipefail
           if [ "$EVENT" = pull_request ]; then
@@ -113,11 +116,102 @@ jobs:
       contents: read
       actions: read
       packages: write
+      attestations: read
+  # Same-repository PRs prebuild selected backend images so main can adopt them after
+  # verifying GitHub-signed provenance. The recipe's untrusted-source mode runs no PR code
+  # on the host and passes no compiler-cache token into BuildKit; only main-owned caches
+  # are read. Fork PRs never run it.
+  prebuild:
+    name: Prebuild ${{ matrix.component }}
+    needs: plan
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      vars.PR_BACKEND_PREBUILD_ENABLED == 'true' &&
+      needs.plan.outputs.prebuild != '' && needs.plan.outputs.prebuild != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        component: ${{ fromJson(needs.plan.outputs.prebuild) }}
+    env:
+      COMPONENT: ${{ matrix.component }}
+      INPUT_HASH: ${{ fromJson(needs.plan.outputs.plan).hashes[matrix.component] }}
+      PR_HEAD: ${{ github.event.pull_request.head.sha }}
+      IMAGE: ghcr.io/${{ github.repository_owner }}/schoolorbit-${{ matrix.component }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Reuse a published image from an earlier run of this head
+        id: earlier
+        run: node scripts/lib/pipeline-pr-image.mjs find
+      - uses: docker/setup-buildx-action@v4
+        if: steps.earlier.outputs.found != 'true'
+      - name: Select read-only backend BuildKit cache
+        id: backend-cache
+        if: steps.earlier.outputs.found != 'true'
+        run: node scripts/lib/pipeline-build-cache.mjs
+      - name: Build the PR image under a run-owned tag
+        id: build
+        if: steps.earlier.outputs.found != 'true'
+        uses: ./.github/actions/build-backend-image
+        with:
+          component: ${{ matrix.component }}
+          reference: ${{ env.IMAGE }}:pr-${{ github.run_id }}-${{ github.run_attempt }}
+          input_hash: ${{ env.INPUT_HASH }}
+          cache_from: ${{ steps.backend-cache.outputs.from }}
+          cache_to: ""
+          untrusted_source: "true"
+      - name: Sign build provenance for the run-owned image
+        if: steps.earlier.outputs.found != 'true'
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: false
+          create-storage-record: false
+      - name: Record the run-bound image manifest
+        if: steps.earlier.outputs.found != 'true'
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$DIGEST" | grep -Eq '^sha256:[0-9a-f]{64}$'
+          jq -n --arg component "$COMPONENT" --arg inputHash "$INPUT_HASH" --arg digest "$DIGEST" \
+            --arg prHead "$PR_HEAD" --arg runId "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
+            '{schemaVersion:1,component:$component,inputHash:$inputHash,digest:$digest,prHead:$prHead,runId:$runId,attempt:$attempt}' \
+            > "$RUNNER_TEMP/${COMPONENT}.json"
+      - name: Publish the run-bound image manifest
+        if: steps.earlier.outputs.found != 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          overwrite: true
+          name: pr-image-${{ matrix.component }}
+          path: ${{ runner.temp }}/${{ matrix.component }}.json
+          retention-days: 14
+          if-no-files-found: error
   gate:
     name: Pipeline gate
     needs:
       - plan
       - prepare
+      - prebuild
     if: always()
     runs-on: ubuntu-24.04
     steps:
@@ -125,16 +219,23 @@ jobs:
         env:
           PLAN_RESULT: ${{ needs.plan.result }}
           PREPARE_RESULT: ${{ needs.prepare.result }}
+          PREBUILD_RESULT: ${{ needs.prebuild.result }}
           BUILDS: ${{ needs.plan.outputs.build }}
+          PREBUILDS: ${{ needs.plan.outputs.prebuild }}
         run: |
           set -euo pipefail
           test "$PLAN_RESULT" = success
           if [ "$BUILDS" != '[]' ]; then test "$PREPARE_RESULT" = success; fi
+          if [ "${PREBUILDS:-[]}" != '[]' ]; then test "${PREBUILD_RESULT:-}" = success; fi
   release:
     needs:
       - plan
       - gate
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.plan.outputs.deploy != '[]'
+    # The gate runs with always() after jobs that are skipped on main (prebuild), so an
+    # implicit success() here would skip every release; state the required results.
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' && needs.gate.result == 'success' &&
+      github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.plan.outputs.deploy != '[]' }}
     concurrency:
       group: schoolorbit-production
       cancel-in-progress: false
@@ -149,3 +250,73 @@ jobs:
       contents: read
       actions: read
       packages: write
+  # After an adopted release, main did not compile, so refresh main-owned compiler and
+  # BuildKit caches off the critical path. It publishes no image and cannot fail a release.
+  # Its build mirrors the recipe's trusted final build (guarded by a parity test).
+  cache-refresh:
+    needs:
+      - plan
+      - release
+    if: >-
+      ${{ !cancelled() && needs.release.result == 'success' &&
+      github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
+      vars.PR_BACKEND_PREBUILD_ENABLED == 'true' &&
+      contains(fromJson(needs.plan.outputs.build), 'backend-school') }}
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    env:
+      COMPONENT: backend-school
+    steps:
+      - name: Read this run's adoption marker
+        id: adoption
+        continue-on-error: true
+        uses: actions/download-artifact@v7
+        with:
+          name: pr-image-adoption-backend-school
+          path: ${{ runner.temp }}/adoption
+      - uses: actions/checkout@v6
+        if: steps.adoption.outcome == 'success'
+      - uses: actions/setup-node@v6
+        if: steps.adoption.outcome == 'success'
+        with:
+          node-version-file: .node-version
+      - uses: docker/login-action@v4
+        if: steps.adoption.outcome == 'success'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: docker/setup-buildx-action@v4
+        if: steps.adoption.outcome == 'success'
+      - name: Select main-owned backend BuildKit cache
+        id: backend-cache
+        if: steps.adoption.outcome == 'success'
+        run: node scripts/lib/pipeline-build-cache.mjs
+      - name: Expose compiler cache runtime through BuildKit secrets
+        if: steps.adoption.outcome == 'success'
+        uses: actions/github-script@v8
+        with:
+          script: |
+            core.exportVariable('ACTIONS_RESULTS_URL', process.env.ACTIONS_RESULTS_URL || '')
+            core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '')
+      - name: Refresh compiler and BuildKit caches without publishing an image
+        if: steps.adoption.outcome == 'success'
+        uses: docker/build-push-action@v7
+        with:
+          context: ./backend-school
+          target: runtime
+          platforms: linux/amd64
+          outputs: type=cacheonly
+          cache-from: ${{ steps.backend-cache.outputs.from }}
+          cache-to: ${{ steps.backend-cache.outputs.to }}
+          build-args: |
+            SCHOOL_COMPILER_CACHE=gha
+            SCHOOL_CARGO_BUILD_STAGE=fresh-builder
+          secret-envs: |
+            sccache_gha_url=ACTIONS_RESULTS_URL
+            sccache_gha_token=ACTIONS_RUNTIME_TOKEN

@@ -25,10 +25,18 @@ inputs:
   cargo_source_manifest_hash:
     description: Source inventory bound to the authorized snapshot digest
     default: ""
+  untrusted_source:
+    description: >-
+      "true" for an unmerged PR source. Runs no repository code on the host, builds the plain
+      fresh-builder path and passes no compiler-cache secrets into BuildKit.
+    default: "false"
 outputs:
   metadata:
     description: BuildKit record and image metadata
     value: ${{ steps.build.outputs.metadata }}
+  digest:
+    description: Pushed image digest
+    value: ${{ steps.build.outputs.digest }}
   cargo_stage:
     description: Actual successful compiler path, reused by evidence and snapshot export
     value: ${{ steps.select.outputs.stage }}
@@ -42,8 +50,11 @@ runs:
       shell: bash
       env:
         COMPONENT: ${{ inputs.component }}
+        UNTRUSTED_SOURCE: ${{ inputs.untrusted_source }}
+        CARGO_SNAPSHOT: ${{ inputs.cargo_snapshot }}
       run: |
         case "$COMPONENT" in backend-admin|backend-school) ;; *) exit 64 ;; esac
+        case "$UNTRUSTED_SOURCE" in true) test -z "$CARGO_SNAPSHOT" || exit 64 ;; false) ;; *) exit 64 ;; esac
     - name: Validate and restore optional Cargo snapshot before compiler execution
       id: snapshot-preflight
       if: inputs.component == 'backend-school' && inputs.cargo_snapshot != ''
@@ -126,7 +137,10 @@ runs:
         PREFLIGHT_OUTCOME: ${{ steps.snapshot-preflight.outcome }}
         NATIVE_GATE: ${{ runner.temp }}/cargo-native-gate-${{ inputs.component }}/native-gate.json
         MATERIALIZATION_GATE: ${{ runner.temp }}/cargo-materialization-gate-${{ inputs.component }}/materialization-gate.json
+        UNTRUSTED_SOURCE: ${{ inputs.untrusted_source }}
       run: |
+        # An unmerged source never executes repository code on the host.
+        if [ "$UNTRUSTED_SOURCE" = true ]; then printf 'stage=fresh-builder\n' >> "$GITHUB_OUTPUT"; exit 0; fi
         python3 -B - <<'PYTHON'
         import importlib.util, os, pathlib
         spec = importlib.util.spec_from_file_location('snapshot', 'backend-school/scripts/cargo_snapshot.py')
@@ -154,6 +168,5 @@ runs:
           SCHOOL_CARGO_BUILD_STAGE=${{ steps.select.outputs.stage }}
           SCHOOL_CARGO_CONFIG_HASH=${{ inputs.cargo_configuration_hash }}
           SCHOOL_CARGO_SOURCE_MANIFEST_HASH=${{ inputs.cargo_source_manifest_hash }}
-        secret-envs: |
-          sccache_gha_url=ACTIONS_RESULTS_URL
-          sccache_gha_token=ACTIONS_RUNTIME_TOKEN
+        # An unmerged source gets no Actions runtime token inside BuildKit.
+        secret-envs: ${{ inputs.untrusted_source != 'true' && 'sccache_gha_url=ACTIONS_RESULTS_URL,sccache_gha_token=ACTIONS_RUNTIME_TOKEN' || '' }}

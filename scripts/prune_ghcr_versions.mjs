@@ -12,6 +12,11 @@ const ALLOWED_PACKAGES = new Set([
 ]);
 const SHA_TAG = /^[0-9a-f]{40}$/;
 const RELEASE_TAG = /^(?:[0-9a-f]{40}|input-[0-9a-f]{64})$/;
+// Run-owned PR prebuild tags. An adopted image also carries an input tag and is a release.
+const PR_TAG = /^pr-[1-9][0-9]*-[1-9][0-9]*$/;
+// Longer than the 14-day manifest artifact retention, so an adoption can never race deletion.
+const PR_ONLY_GRACE_MS = 21 * 24 * 60 * 60 * 1000;
+const managedTag = (tag) => RELEASE_TAG.test(tag) || PR_TAG.test(tag);
 const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
 const MAX_DELETIONS = 100;
 const API_VERSION = '2026-03-10';
@@ -85,14 +90,23 @@ function deletionCandidate(version) {
 	};
 }
 
-export function selectDeletionCandidates(versions, keep, protectedTags = []) {
+export function selectDeletionCandidates(versions, keep, protectedTags = [], now = Date.now()) {
 	if (!Array.isArray(versions)) throw new Error('GHCR inventory must be an array');
 	if (!Number.isSafeInteger(keep) || keep < 1 || keep > 100) {
 		throw new Error('GHCR retention count must be from 1 through 100');
 	}
 
 	if (!Array.isArray(protectedTags) || protectedTags.some((tag) => !SHA_TAG.test(tag))) throw new Error('Invalid protected release tag');
+	if (!Number.isFinite(now) || now < 0) throw new Error('Invalid release retention clock');
 	const normalized = normalizeInventory(versions);
+	const prCutoff = now - PR_ONLY_GRACE_MS;
+	// Unadopted PR prebuilds are never releases; remove them after their grace period.
+	const prOnly = normalized.filter(
+		(version) =>
+			version.tags.length > 0 &&
+			version.tags.every((tag) => PR_TAG.test(tag)) &&
+			version.createdAtEpoch <= prCutoff
+	);
 
 	const releases = normalized
 		.filter((version) => version.tags.some((tag) => RELEASE_TAG.test(tag)))
@@ -106,8 +120,9 @@ export function selectDeletionCandidates(versions, keep, protectedTags = []) {
 				!version.tags.includes('latest') &&
 				!version.tags.some((tag) => protectedTags.includes(tag)) &&
 				version.tags.length > 0 &&
-				version.tags.every((tag) => RELEASE_TAG.test(tag))
+				version.tags.every(managedTag)
 		)
+		.concat(prOnly)
 		.sort(compareOldestFirst)
 		.map(deletionCandidate);
 }
@@ -290,7 +305,7 @@ export async function pruneGhcrVersions({
 		if (
 			(cacheOnly ? current.tags.length !== 0 : (
 				current.tags.includes('latest') || current.tags.some((tag) => protectedTags.includes(tag)) ||
-				current.tags.length === 0 || !current.tags.every((tag) => RELEASE_TAG.test(tag))
+				current.tags.length === 0 || !current.tags.every(managedTag)
 			)) ||
 			versionSignature(current) !== candidate.signature
 		) {
