@@ -16,7 +16,7 @@ import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { controlPathChanged, prebuildComponents } from './pipeline-policy.mjs';
+import { controlPathChanged, prebuildBlocked, prebuildComponents } from './pipeline-policy.mjs';
 
 export const ARTIFACT_PREFIX = 'pr-image-';
 const PIPELINE_PATH = '.github/workflows/pipeline.yml';
@@ -35,11 +35,15 @@ const refuse = (reason) => {
   throw new Refusal(reason);
 };
 
+// Every external call is bounded, so a hung API, registry or Sigstore lookup falls back
+// to the ordinary build instead of holding the release until the job times out.
 const run = (command, args, options = {}) =>
   execFileSync(command, args, {
     encoding: 'utf8',
     maxBuffer: 16 * 1024 * 1024,
     stdio: ['ignore', 'pipe', 'pipe'],
+    timeout: 180_000,
+    killSignal: 'SIGKILL',
     ...options
   });
 const api = (route) => JSON.parse(run('gh', ['api', route]) || '{}');
@@ -72,20 +76,25 @@ function readArtifact(repo, artifact, name) {
     writeFileSync(
       archive,
       execFileSync('gh', ['api', `/repos/${repo}/actions/artifacts/${artifact.id}/zip`], {
-        maxBuffer: 1024 * 1024
+        maxBuffer: 1024 * 1024,
+        timeout: 180_000,
+        killSignal: 'SIGKILL'
       })
     );
     try {
+      // Isolated mode in an empty directory: the checkout's files (for example a
+      // repository-root zipfile.py) can never shadow the standard library here.
       execFileSync(
         'python3',
         [
+          '-I',
           '-c',
           'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); assert z.namelist()==[sys.argv[3]]; assert z.getinfo(sys.argv[3]).file_size<65536; open(sys.argv[2],"wb").write(z.read(sys.argv[3]))',
           archive,
           output,
           name
         ],
-        { stdio: ['ignore', 'ignore', 'ignore'] }
+        { cwd: temp, stdio: ['ignore', 'ignore', 'ignore'], timeout: 60_000, killSignal: 'SIGKILL' }
       );
       return JSON.parse(readFileSync(output, 'utf8'));
     } catch {
@@ -200,6 +209,7 @@ export function signedCandidates(results, { repo, pullRequest }) {
         certificate?.buildTrigger === 'pull_request' &&
         certificate.sourceRepositoryURI === `https://github.com/${repo}` &&
         certificate.sourceRepositoryRef === `refs/pull/${pullRequest}/merge` &&
+        certificate.buildSignerURI === `https://github.com/${repo}/${PIPELINE_PATH}@refs/pull/${pullRequest}/merge` &&
         certificate.runnerEnvironment === 'github-hosted' &&
         SHA.test(certificate.sourceRepositoryDigest || '')
     )
@@ -256,6 +266,7 @@ export function verifyAdoption({ repo, image, mainSha, component, hash }) {
     .split('\0')
     .filter(Boolean);
   if (controlPathChanged(files)) refuse('control-paths');
+  if (files.some(prebuildBlocked)) refuse('dockerfile');
   const merged = api(`/repos/${repo}/commits/${head}/pulls?per_page=100`).filter(
     (pr) =>
       pr.merged_at &&

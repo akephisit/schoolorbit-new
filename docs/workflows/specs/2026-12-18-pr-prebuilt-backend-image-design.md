@@ -280,3 +280,19 @@ canonical description now lives in `docs/OPERATIONS.md` ("PR-prebuilt backend im
 **Workflow conditions**
 - `release` and `cache-refresh` state `!cancelled()` and their required upstream results.
 - The backend checkout's `fetch-depth` is quoted (`'0'`).
+
+## Second revision after re-review (2026-12-19)
+
+The second review found that the PR-side archive reader ran `python3 -c` in the checkout, where a
+repository-root `zipfile.py` could shadow the standard library while the job held its
+credentials. It also found that copying the build into `pipeline.yml` moved an artifact build out
+of the hashed recipe, contrary to `.rules` §10.
+
+Within the owner's full-hardening decision:
+- The PR build uses the recipe's new `untrusted_source` mode: no host-run repository code, plain
+  `fresh-builder`, and no compiler-cache secrets.
+- Archives are read with isolated Python in an empty directory.
+- An unmerged backend `Dockerfile` change is never prebuilt.
+- The signer URI must match exactly.
+- External calls are time-bounded, and the adoption steps use `continue-on-error` with timeouts.
+- The full-history checkout applies only while the variable is enabled.

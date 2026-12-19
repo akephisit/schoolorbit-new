@@ -1250,15 +1250,17 @@ PR in draft and report the exact settings that remain unverified or unapplied.
 The repository variable `PR_BACKEND_PREBUILD_ENABLED=true` moves the School backend compile from
 after merge to the PR. When the variable is unset, PRs only plan and main always builds.
 
-- **PR side.** A same-repository PR whose changes select the `backend-school` runtime owner, and
-  touch no pipeline control path, plans a `prebuild` component and its input hash.
+- **PR side.** A same-repository PR whose changes select the `backend-school` runtime owner,
+  touch no pipeline control path and leave the backend `Dockerfile` unchanged (its syntax line can
+  select a BuildKit frontend) plans a `prebuild` component and its input hash.
   - The `Prebuild backend-school` job is the only PR job with `packages: write`.
-  - It builds with `docker/build-push-action` directly, mirroring the final build of the
-    [backend recipe](../.github/actions/build-backend-image/action.yml); a parity test guards the
-    mirror. Neither the recipe's host-executed snapshot selection nor its compiler-cache secrets
-    are used, so no PR-controlled code runs on the runner while the registry credential is
-    present, and BuildKit receives no Actions runtime token. Only main-owned BuildKit caches are
-    read; nothing is exported.
+  - It builds through the [backend recipe](../.github/actions/build-backend-image/action.yml) with
+    `untrusted_source: "true"`. That mode skips the recipe's host-run snapshot selection (which
+    imports repository Python), builds the plain `fresh-builder` path and passes no compiler-cache
+    secrets, so BuildKit receives no Actions runtime token. Only main-owned BuildKit caches are
+    read; nothing is exported. The job's own host steps run only control-path scripts, and
+    artifact archives are read with isolated Python in an empty directory, so repository files
+    cannot shadow its modules.
   - It pushes only the run-owned tag `pr-<run>-<attempt>`, records GitHub-signed build
     provenance for that digest (`actions/attest-build-provenance`), and uploads a
     `pr-image-backend-school` manifest pointing at it.
@@ -1275,15 +1277,18 @@ after merge to the PR. When the variable is unset, PRs only plan and main always
   - exactly one merged same-repository PR has that head and merge commit;
   - the image's `org.schoolorbit.input-hash` label matches main's freshly planned input hash;
   - `gh attestation verify` accepts its provenance as signed on a GitHub-hosted runner by this
-    repository's `pipeline.yml` for `refs/pull/<number>/merge` of that PR, from a
-    `pull_request` trigger;
+    repository's `pipeline.yml@refs/pull/<number>/merge` of that PR (signer URI and source ref
+    both exact), from a `pull_request` trigger;
   - the signed merge candidate's second parent is the merged head and its first parent is a
     commit of main's own history.
 
   Any miss writes `adopted=false` with a reason (`already-prepared`, `not-a-merge`,
-  `branch-not-up-to-date`, `control-paths`, `pull-request`, `no-published-build`, `provenance`,
-  or `error:` with a bounded message), and main builds normally. Adoption never fails the
-  release. The release path, manifests and acceptance are unchanged.
+  `branch-not-up-to-date`, `control-paths`, `dockerfile`, `pull-request`, `no-published-build`,
+  `provenance`, or `error:` with a bounded message), and main builds normally. Every external
+  call is time-bounded, and the adoption steps use `continue-on-error` with step timeouts, so
+  adoption can neither fail nor stall the release. If the carbon-copy tag ever resolved to a
+  different digest, adoption warns; the tag still holds the verified content. The release path,
+  manifests and acceptance are unchanged.
 - **Trust boundary.** The certificate fields come from GitHub's OIDC token, not from workflow
   code, so they identify the exact merge candidate the build checked out. A main-history base
   plus an unchanged control path means that candidate ran main's own orchestration, and that
@@ -1304,7 +1309,10 @@ after merge to the PR. When the variable is unset, PRs only plan and main always
   release rule.
 - **Effect.** A PR build that finishes before merge removes the 6–10 minute backend
   preparation from the post-merge path. PR builds compile without the compiler cache, so they
-  can take a few minutes longer than main builds. A PR marked ready right after its last push
+  can take a few minutes longer than main builds. An adopted image reuses the PR build's base
+  layers, which can be up to 14 days older than a fresh main build would pull. Adding the
+  recipe's untrusted-source input changed the backend recipe, so each backend's first main
+  preparation after this change rebuilds once. A PR marked ready right after its last push
   still waits for its build before merging.
 
 ### Build, deployment timing, and image retention

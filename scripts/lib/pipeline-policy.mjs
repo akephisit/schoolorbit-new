@@ -61,8 +61,12 @@ export function controlPathChanged(files) {
   return files.some((file) => control.test(file));
 }
 
+// A changed Dockerfile can select its own BuildKit frontend through its syntax line,
+// so an unmerged one is never prebuilt.
+export const prebuildBlocked = (file) => /^backend-[a-z]+\/Dockerfile$/.test(file);
+
 export function prebuildSelection(files) {
-  if (controlPathChanged(files)) return [];
+  if (controlPathChanged(files) || files.some(prebuildBlocked)) return [];
   const { deploy } = classify(files);
   return prebuildComponents.filter((part) => deploy.includes(part));
 }

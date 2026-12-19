@@ -15,7 +15,7 @@ const digest = `sha256:${'b'.repeat(64)}`;
 const image = 'ghcr.io/team/schoolorbit-backend-school';
 
 // A real Git history: main, a PR branch and the two-parent merge that main releases.
-function history(dir, { prFile = 'backend-school/src/main.rs', fastForward = false } = {}) {
+function history(dir, { prFile = 'backend-school/src/main.rs', fastForward = false, behind = false } = {}) {
   const repoDir = path.join(dir, 'repo');
   mkdirSync(repoDir);
   const git = (...args) => execFileSync('git', args, { cwd: repoDir, encoding: 'utf8' }).trim();
@@ -41,6 +41,12 @@ function history(dir, { prFile = 'backend-school/src/main.rs', fastForward = fal
   git('commit', '-q', '-m', 'feature');
   const head = git('rev-parse', 'HEAD');
   git('checkout', '-q', 'main');
+  if (behind) {
+    // main moved on after the PR branched, so the merged head was not up to date.
+    writeFileSync(path.join(repoDir, 'backend-school/src/other.rs'), 'later\n');
+    git('add', '.');
+    git('commit', '-q', '-m', 'later main');
+  }
   git('merge', '-q', fastForward ? '--ff-only' : '--no-ff', '-m', 'Merge pull request #7', 'feature');
   return { repoDir, head, base, side, main: git('rev-parse', 'HEAD') };
 }
@@ -120,7 +126,7 @@ process.exit(91);
       : {};
   const calls = () =>
     existsSync(env.FAKE_LOG) ? readFileSync(env.FAKE_LOG, 'utf8').trim().split('\n').map(JSON.parse) : [];
-  return { routes, zip, docker, exec, outputs, calls, head, main, base, side };
+  return { routes, zip, docker, exec, outputs, calls, head, main, base, side, repoDir };
 }
 
 function runEntry(id, head, overrides = {}) {
@@ -196,6 +202,7 @@ function signed(f, { subject = digest, certificate = {}, parents } = {}) {
             sourceRepositoryURI: `https://github.com/${repo}`,
             sourceRepositoryRef: 'refs/pull/7/merge',
             sourceRepositoryDigest: candidate,
+            buildSignerURI: `https://github.com/${repo}/.github/workflows/pipeline.yml@refs/pull/7/merge`,
             runnerEnvironment: 'github-hosted',
             ...certificate
           }
@@ -250,6 +257,9 @@ const refusals = [
   ['control-paths', null, { prFile: '.github/workflows/pipeline.yml' }],
   ['control-paths', null, { prFile: 'scripts/lib/pipeline-policy.mjs' }],
   ['not-a-merge', null, { fastForward: true }],
+  ['branch-not-up-to-date', null, { behind: true }],
+  ['dockerfile', null, { prFile: 'backend-school/Dockerfile' }],
+  ['pull-request', (f) => mergedPull(f, { base: { ref: 'release' } })],
   ['pull-request', (f) => mergedPull(f, { merge_commit_sha: 'c'.repeat(40) })],
   ['pull-request', (f) => mergedPull(f, { head: { sha: f.head, repo: { full_name: 'fork/school' } } })],
   ['pull-request', (f) => mergedPull(f, { merged_at: null })],
@@ -263,6 +273,30 @@ const refusals = [
   ['no-published-build', (f) => runsRoute(f, [verifiedRun(f, 21, { manifest: { prHead: 'e'.repeat(40) } })])],
   ['no-published-build', (f) => runsRoute(f, [verifiedRun(f, 21, { manifest: { digest: 'sha256:short' } })])],
   ['no-published-build', (f) => runsRoute(f, [verifiedRun(f, 21, { artifact: { expired: true } })])],
+  [
+    'no-published-build',
+    (f) =>
+      runsRoute(f, [
+        verifiedRun(f, 21, {
+          jobs: [
+            { name: 'Pipeline gate', conclusion: 'success', run_attempt: 1, head_sha: f.head },
+            { name: 'Prebuild backend-school', conclusion: 'success', run_attempt: 1, head_sha: 'e'.repeat(40) }
+          ]
+        })
+      ])
+  ],
+  [
+    'no-published-build',
+    (f) =>
+      runsRoute(f, [
+        verifiedRun(f, 21, {
+          jobs: [
+            { name: 'Pipeline gate', conclusion: 'success', run_attempt: 1, head_sha: f.head },
+            { name: 'Prebuild backend-school', conclusion: 'success', run_attempt: 2, head_sha: f.head }
+          ]
+        })
+      ])
+  ],
   ['no-published-build', (f) => runsRoute(f, [verifiedRun(f, 21, { artifact: { workflow_run: { id: 99 } } })])],
   [
     'no-published-build',
@@ -292,6 +326,15 @@ const refusals = [
   ['provenance', (f) => signed(f, { certificate: { sourceRepositoryRef: 'refs/pull/8/merge' } })],
   ['provenance', (f) => signed(f, { certificate: { buildTrigger: 'push' } })],
   ['provenance', (f) => signed(f, { certificate: { runnerEnvironment: 'self-hosted' } })],
+  [
+    'provenance',
+    (f) =>
+      signed(f, {
+        certificate: {
+          buildSignerURI: `https://github.com/${repo}/.github/workflows/other.yml@refs/pull/7/merge`
+        }
+      })
+  ],
   ['provenance', (f) => signed(f, { certificate: { sourceRepositoryURI: 'https://github.com/fork/school' } })],
   // A run of the same head against a hostile base branch: its candidate is not on main.
   ['provenance', (f) => signed(f, { parents: [f.side, f.head] })],
@@ -310,6 +353,19 @@ for (const [reason, mutate, options] of refusals) {
     assert.equal(f.calls().some((call) => call[0] === 'docker' && call[3] === 'create'), false);
   });
 }
+
+test('repository files cannot shadow the archive reader in find or adopt', (t) => {
+  for (const command of ['find', 'adopt']) {
+    const f = adoptable(t);
+    const marker = path.join(f.repoDir, 'shadowed');
+    writeFileSync(path.join(f.repoDir, 'zipfile.py'), `open(${JSON.stringify(marker)}, 'w').write('ran')\nraise SystemExit(0)\n`);
+    const extra = command === 'find' ? { GITHUB_REF: 'refs/pull/7/merge', PR_HEAD: f.head, GITHUB_RUN_ID: '999' } : {};
+    const result = f.exec(command, extra);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(existsSync(marker), false, `${command} executed repository code`);
+    assert.equal(f.outputs()[command === 'find' ? 'found' : 'adopted'], 'true');
+  }
+});
 
 test('a malformed manifest archive disqualifies only that run', (t) => {
   const f = adoptable(t);
@@ -411,4 +467,5 @@ test('only backend-school runtime changes without control paths are prebuilt', (
   assert.deepEqual(prebuildSelection(['frontend-school/src/app.html']), []);
   assert.deepEqual(prebuildSelection(['backend-admin/src/main.rs']), []);
   assert.deepEqual(prebuildSelection(['docs/OPERATIONS.md']), []);
+  assert.deepEqual(prebuildSelection(['backend-school/src/main.rs', 'backend-school/Dockerfile']), []);
 });

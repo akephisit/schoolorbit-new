@@ -1161,47 +1161,62 @@ test('PR prebuilds stay same-repository, run-owned and adopted only before the r
 		attestations: 'write'
 	});
 
-	// No PR-controlled code runs on the host while the registry credential is present,
-	// and BuildKit receives no compiler-cache or Actions runtime token.
+	// The PR build stays in the hashed recipe, in its untrusted-source mode: no host-run
+	// repository code, no compiler-cache token in BuildKit, no cache export, run-owned tag.
 	const serialized = JSON.stringify(prebuild);
 	assert.doesNotMatch(
 		serialized,
-		/build-backend-image|backend-school\/scripts|ACTIONS_RUNTIME_TOKEN|ACTIONS_RESULTS_URL|secret|:input-|imagetools create|cache-to|build-contexts/
+		/backend-school\/scripts|ACTIONS_RUNTIME_TOKEN|ACTIONS_RESULTS_URL|secret|:input-|imagetools create|cache-to|cargo_snapshot/
 	);
 	for (const step of prebuild.steps.filter((entry) => typeof entry.run === 'string'))
 		assert.match(
 			step.run,
 			/^(?:node scripts\/lib\/pipeline-(?:pr-image|build-cache)\.mjs|set -euo pipefail)/
 		);
-
-	// The PR image build mirrors the recipe's final build, so main would build the same image.
 	const build = prebuild.steps.find((step) => step.id === 'build');
+	assert.equal(build.uses, './.github/actions/build-backend-image');
+	assert.equal(build.with.untrusted_source, 'true');
+	assert.equal(build.with.cache_to, '');
+	assert.match(
+		build.with.reference,
+		/:pr-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}$/
+	);
 	const final = recipe.runs.steps.find((step) => step.id === 'build');
-	assert.equal(build.uses, final.uses);
-	for (const key of ['target', 'platforms', 'push'])
-		assert.equal(build.with[key], final.with[key], key);
-	assert.equal(build.with.context, './${{ matrix.component }}');
-	assert.equal(final.with.context, './${{ inputs.component }}');
-	assert.equal(build.with.labels, 'org.schoolorbit.input-hash=${{ env.INPUT_HASH }}');
-	assert.equal(final.with.labels, 'org.schoolorbit.input-hash=${{ inputs.input_hash }}');
+	assert.equal(recipe.outputs.digest.value, '${{ steps.build.outputs.digest }}');
 	assert.equal(
-		build.with['build-args'].trim(),
-		['SCHOOL_COMPILER_CACHE=gha', 'SCHOOL_CARGO_BUILD_STAGE=fresh-builder'].join('\n')
+		final.with['secret-envs'],
+		"${{ inputs.untrusted_source != 'true' && 'sccache_gha_url=ACTIONS_RESULTS_URL,sccache_gha_token=ACTIONS_RUNTIME_TOKEN' || '' }}"
 	);
-	assert.deepEqual(
-		final.with['build-args']
-			.trim()
-			.split('\n')
-			.map((line) => line.split('=')[0]),
-		[
-			'SCHOOL_COMPILER_CACHE',
-			'SCHOOL_CARGO_BUILD_STAGE',
-			'SCHOOL_CARGO_CONFIG_HASH',
-			'SCHOOL_CARGO_SOURCE_MANIFEST_HASH'
-		],
-		'a new recipe build argument must be mirrored in the PR prebuild'
-	);
-	assert.match(build.with.tags, /:pr-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}$/);
+	const validate = recipe.runs.steps.find((step) => step.name === 'Validate backend selection');
+	assert.match(validate.run, /test -z "\$CARGO_SNAPSHOT" \|\| exit 64/);
+
+	// The recipe's host step never imports repository code for an untrusted source.
+	const select = recipe.runs.steps.find((step) => step.id === 'select');
+	const sandbox = await mkdtemp(path.join(os.tmpdir(), 'untrusted-recipe-'));
+	try {
+		await mkdir(path.join(sandbox, 'backend-school/scripts'), { recursive: true });
+		const marker = path.join(sandbox, 'executed');
+		await writeFile(
+			path.join(sandbox, 'backend-school/scripts/cargo_snapshot.py'),
+			`open(${JSON.stringify(marker)}, 'w').write('ran')\n`
+		);
+		const output = path.join(sandbox, 'output');
+		for (const name of ['os.py', 'importlib.py', 'pathlib.py'])
+			await writeFile(
+				path.join(sandbox, name),
+				`open(${JSON.stringify(marker)}, 'w').write('ran')\n`
+			);
+		const result = spawnSync('bash', ['-e', '-c', select.run], {
+			cwd: sandbox,
+			env: { ...process.env, UNTRUSTED_SOURCE: 'true', GITHUB_OUTPUT: output },
+			encoding: 'utf8'
+		});
+		assert.equal(result.status, 0, result.stderr);
+		assert.equal(await readFile(output, 'utf8'), 'stage=fresh-builder\n');
+		await assert.rejects(readFile(marker), /ENOENT/);
+	} finally {
+		await rm(sandbox, { recursive: true, force: true });
+	}
 
 	const attest = prebuild.steps.find((step) => step.uses === 'actions/attest-build-provenance@v4');
 	assert.equal(attest.with['subject-digest'], '${{ steps.build.outputs.digest }}');
@@ -1233,11 +1248,17 @@ test('PR prebuilds stay same-repository, run-owned and adopted only before the r
 	}
 
 	const checkout = prepare.jobs.prepare.steps.find((step) => step.uses === 'actions/checkout@v6');
-	// A bare 0 is falsy in expressions; the backend checkout needs full history.
+	// A bare 0 is falsy in expressions; the backend checkout needs full history for adoption.
 	assert.equal(
 		checkout.with['fetch-depth'],
-		"${{ matrix.component == 'backend-school' && '0' || '1' }}"
+		"${{ matrix.component == 'backend-school' && vars.PR_BACKEND_PREBUILD_ENABLED == 'true' && '0' || '1' }}"
 	);
+	// Adoption is an optimization and can neither fail nor stall the release.
+	for (const id of ['adoption-node', 'adoption']) {
+		const step = prepare.jobs.prepare.steps.find((entry) => entry.id === id);
+		assert.equal(step['continue-on-error'], true, id);
+		assert.ok(step['timeout-minutes'] > 0 && step['timeout-minutes'] <= 10, id);
+	}
 	const steps = prepare.jobs.prepare.steps.map((step) => step.name || step.uses);
 	const adoption = prepare.jobs.prepare.steps.find((step) => step.id === 'adoption');
 	assert.ok(steps.indexOf(adoption.name) < steps.indexOf('Find exact reusable OCI inputs'));

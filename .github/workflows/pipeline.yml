@@ -118,9 +118,9 @@ jobs:
       packages: write
       attestations: read
   # Same-repository PRs prebuild selected backend images so main can adopt them after
-  # verifying GitHub-signed provenance. No PR-controlled code runs on the host while the
-  # registry credential is present: the image build runs only inside BuildKit, without
-  # compiler-cache tokens, and reads main-owned caches only. Fork PRs never run it.
+  # verifying GitHub-signed provenance. The recipe's untrusted-source mode runs no PR code
+  # on the host and passes no compiler-cache token into BuildKit; only main-owned caches
+  # are read. Fork PRs never run it.
   prebuild:
     name: Prebuild ${{ matrix.component }}
     needs: plan
@@ -166,23 +166,17 @@ jobs:
         id: backend-cache
         if: steps.earlier.outputs.found != 'true'
         run: node scripts/lib/pipeline-build-cache.mjs
-      # Mirrors the final build of .github/actions/build-backend-image (guarded by a
-      # parity test) without its host-executed recipe selection or compiler-cache secrets.
       - name: Build the PR image under a run-owned tag
         id: build
         if: steps.earlier.outputs.found != 'true'
-        uses: docker/build-push-action@v7
+        uses: ./.github/actions/build-backend-image
         with:
-          context: ./${{ matrix.component }}
-          target: runtime
-          platforms: linux/amd64
-          push: true
-          tags: ${{ env.IMAGE }}:pr-${{ github.run_id }}-${{ github.run_attempt }}
-          labels: org.schoolorbit.input-hash=${{ env.INPUT_HASH }}
-          cache-from: ${{ steps.backend-cache.outputs.from }}
-          build-args: |
-            SCHOOL_COMPILER_CACHE=gha
-            SCHOOL_CARGO_BUILD_STAGE=fresh-builder
+          component: ${{ matrix.component }}
+          reference: ${{ env.IMAGE }}:pr-${{ github.run_id }}-${{ github.run_attempt }}
+          input_hash: ${{ env.INPUT_HASH }}
+          cache_from: ${{ steps.backend-cache.outputs.from }}
+          cache_to: ""
+          untrusted_source: "true"
       - name: Sign build provenance for the run-owned image
         if: steps.earlier.outputs.found != 'true'
         uses: actions/attest-build-provenance@v4

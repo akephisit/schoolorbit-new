@@ -58,3 +58,13 @@ Approved design: [PR-prebuilt backend image](../specs/2026-12-18-pr-prebuilt-bac
    ordinary build. Use a carbon-copy tag.
 4. Extend `scripts/tests/pipeline-pr-image.test.mjs` with signed-provenance, hostile-base and
    fallback cases. Mutation-check the new checks, then request independent re-review.
+
+## Second revision steps (2026-12-19)
+
+1. Add `untrusted_source` to `.github/actions/build-backend-image` and use it for the prebuild.
+   Remove the copied build. Test that the select step runs no repository code in that mode.
+2. Use isolated, empty-directory Python for artifact archives. Add a `zipfile.py` shadowing
+   regression test for `find` and `adopt`.
+3. Block Dockerfile changes, pin the signer URI exactly, and bound every external call. The
+   adoption steps cannot fail or stall the release. Add tests for the up-to-date check, the base
+   ref and the job binding.
