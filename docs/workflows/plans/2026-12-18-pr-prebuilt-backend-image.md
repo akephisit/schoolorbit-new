@@ -47,3 +47,14 @@ Approved design: [PR-prebuilt backend image](../specs/2026-12-18-pr-prebuilt-bac
 - Independent read-only review of the complete diff before ready.
 - **Operational trial after merge:** set `PR_BACKEND_PREBUILD_ENABLED=true`, then run one
   backend PR (adopt) and one PR that touches control paths (refuse).
+
+## Revision steps (2026-12-19, after the first independent review)
+
+1. Make the release and cache-refresh conditions explicit, quote the fetch depth, and guard both
+   with workflow tests.
+2. Build PR images without the recipe's host steps or compiler-cache secrets. Sign provenance,
+   and test parity with the recipe's final build.
+3. Verify signed provenance and the merge-candidate parents on main. All errors fall back to the
+   ordinary build. Use a carbon-copy tag.
+4. Extend `scripts/tests/pipeline-pr-image.test.mjs` with signed-provenance, hostile-base and
+   fallback cases. Mutation-check the new checks, then request independent re-review.

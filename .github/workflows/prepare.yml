@@ -9,6 +9,7 @@ permissions:
   contents: read
   actions: read
   packages: write
+  attestations: read
 jobs:
   prepare:
     name: Prepare ${{ matrix.component }}
@@ -32,7 +33,8 @@ jobs:
       - uses: actions/checkout@v6
         with:
           # PR image adoption inspects the merge commit's parents and the PR's own changes.
-          fetch-depth: ${{ matrix.component == 'backend-school' && 0 || 1 }}
+          # Quoted: a bare 0 is falsy in expressions and would always select 1.
+          fetch-depth: ${{ matrix.component == 'backend-school' && '0' || '1' }}
       - uses: actions/setup-node@v6
         if: startsWith(matrix.component, 'frontend-')
         with:

@@ -4,11 +4,13 @@
 //
 //   find   (PR run)   report an earlier successful run of this exact PR head that
 //                     already published a matching image, so the build can be skipped.
-//   adopt  (main run) verify the merged PR's own build and tag it input-<hash>.
+//   adopt  (main run) verify a build of the merged PR head and tag it input-<hash>.
 //
-// A verification miss is not an error: it writes adopted=false (or found=false) with
-// a bounded reason and the caller builds normally. API, git and registry failures
-// throw, so the step fails instead of silently guessing.
+// Run artifacts are only pointers to candidate digests. Trust comes from the
+// GitHub-signed build provenance (who built it, from which merge candidate) checked
+// against main's own Git history, plus the input-hash label. Neither command ever
+// fails its job: any miss or error writes adopted=false / found=false with a bounded
+// reason and the caller builds normally.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -34,11 +36,23 @@ const refuse = (reason) => {
 };
 
 const run = (command, args, options = {}) =>
-  execFileSync(command, args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, ...options });
+  execFileSync(command, args, {
+    encoding: 'utf8',
+    maxBuffer: 16 * 1024 * 1024,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    ...options
+  });
 const api = (route) => JSON.parse(run('gh', ['api', route]) || '{}');
-const pages = (route) =>
-  JSON.parse(run('gh', ['api', '--paginate', '--slurp', route]) || '[]');
+const pages = (route) => JSON.parse(run('gh', ['api', '--paginate', '--slurp', route]) || '[]');
 const git = (...args) => run('git', args).trim();
+const isAncestor = (ancestor, descendant) => {
+  try {
+    git('merge-base', '--is-ancestor', ancestor, descendant);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 export function jobName(component) {
   return `Prebuild ${component}`;
@@ -55,7 +69,6 @@ function readArtifact(repo, artifact, name) {
   try {
     const archive = path.join(temp, 'artifact.zip');
     const output = path.join(temp, name);
-    // A failed download is a real error; a malformed archive only disqualifies this run.
     writeFileSync(
       archive,
       execFileSync('gh', ['api', `/repos/${repo}/actions/artifacts/${artifact.id}/zip`], {
@@ -105,8 +118,9 @@ function headRuns(repo, head, excludeRunId) {
     .sort((left, right) => right.id - left.id);
 }
 
-// The run's own successful build of this component, bound to its latest attempt.
-function verifiedBuild(repo, entry, { component, head, hash }) {
+// A candidate digest published by a run's own successful build, bound to its latest
+// attempt. This is a pointer only; adoption trusts the signed provenance instead.
+function publishedBuild(repo, entry, { component, head, hash }) {
   const jobs = pages(
     `/repos/${repo}/actions/runs/${entry.id}/attempts/${entry.run_attempt}/jobs?per_page=100`
   ).flatMap((page) => page.jobs || []);
@@ -136,25 +150,23 @@ function verifiedBuild(repo, entry, { component, head, hash }) {
     HASH.test(manifest.inputHash) &&
     typeof manifest.digest === 'string' &&
     DIGEST.test(manifest.digest);
-  if (!valid) return null;
-  if (manifest.inputHash !== hash) return null;
+  if (!valid || manifest.inputHash !== hash) return null;
   return { runId: entry.id, attempt: entry.run_attempt, digest: manifest.digest };
 }
 
-export function findBuild(repo, { component, head, hash, excludeRunId }) {
+export function* publishedBuilds(repo, { component, head, hash, excludeRunId }) {
   for (const entry of headRuns(repo, head, excludeRunId)) {
-    const build = verifiedBuild(repo, entry, { component, head, hash });
-    if (build) return build;
+    const build = publishedBuild(repo, entry, { component, head, hash });
+    if (build) yield build;
   }
-  return null;
 }
 
-function imageExists(reference) {
+function imageDigest(reference) {
   try {
-    run('docker', ['buildx', 'imagetools', 'inspect', reference], { stdio: ['ignore', 'pipe', 'pipe'] });
-    return true;
+    const output = run('docker', ['buildx', 'imagetools', 'inspect', reference]);
+    return output.match(/^Digest:\s*(sha256:[0-9a-f]{64})\s*$/m)?.[1] ?? 'unknown';
   } catch (error) {
-    if (/manifest unknown|not found|404 Not Found/i.test(String(error.stderr || ''))) return false;
+    if (/manifest unknown|not found|404 Not Found/i.test(String(error.stderr || ''))) return null;
     throw error;
   }
 }
@@ -167,23 +179,79 @@ export function imageLabels(inspected) {
 }
 
 function labeledHash(reference) {
-  const inspected = JSON.parse(
-    run('docker', ['buildx', 'imagetools', 'inspect', reference, '--format', '{{json .Image}}'])
-  );
-  return imageLabels(inspected)?.['org.schoolorbit.input-hash'] ?? null;
+  try {
+    const inspected = JSON.parse(
+      run('docker', ['buildx', 'imagetools', 'inspect', reference, '--format', '{{json .Image}}'])
+    );
+    return imageLabels(inspected)?.['org.schoolorbit.input-hash'] ?? null;
+  } catch {
+    return null;
+  }
 }
 
-// Main side: every check must pass before main reuses a PR build.
-export function verifyAdoption({ repo, mainSha, component, hash }) {
+// The GitHub-signed certificate names the workflow, trigger and the exact merge
+// candidate the PR run checked out; a workflow cannot forge these fields.
+export function signedCandidates(results, { repo, pullRequest }) {
+  if (!Array.isArray(results)) return [];
+  return results
+    .map((result) => result?.verificationResult?.signature?.certificate)
+    .filter(
+      (certificate) =>
+        certificate?.buildTrigger === 'pull_request' &&
+        certificate.sourceRepositoryURI === `https://github.com/${repo}` &&
+        certificate.sourceRepositoryRef === `refs/pull/${pullRequest}/merge` &&
+        certificate.runnerEnvironment === 'github-hosted' &&
+        SHA.test(certificate.sourceRepositoryDigest || '')
+    )
+    .map((certificate) => certificate.sourceRepositoryDigest);
+}
+
+// Main side, for one candidate digest. The signed merge candidate must merge the
+// exact PR head into a commit of main's own history, so the workflow that built it
+// is main's orchestration (the head changed no control path).
+function provenanceVerified({ repo, image, digest, head, previousMain, pullRequest }) {
+  let results;
+  try {
+    results = JSON.parse(
+      run('gh', [
+        'attestation',
+        'verify',
+        `oci://${image}@${digest}`,
+        '--repo',
+        repo,
+        '--signer-workflow',
+        `${repo}/${PIPELINE_PATH}`,
+        '--source-ref',
+        `refs/pull/${pullRequest}/merge`,
+        '--deny-self-hosted-runners',
+        '--format',
+        'json'
+      ])
+    );
+  } catch {
+    return false;
+  }
+  for (const candidate of signedCandidates(results, { repo, pullRequest })) {
+    let commit;
+    try {
+      commit = api(`/repos/${repo}/git/commits/${candidate}`);
+    } catch {
+      continue;
+    }
+    const parents = (commit.parents || []).map((parent) => parent.sha);
+    if (commit.sha !== candidate || parents.length !== 2 || parents[1] !== head) continue;
+    if (!SHA.test(parents[0] || '') || !isAncestor(parents[0], previousMain)) continue;
+    return true;
+  }
+  return false;
+}
+
+export function verifyAdoption({ repo, image, mainSha, component, hash }) {
   const parents = git('rev-list', '--parents', '-n', '1', mainSha).split(' ');
   if (parents[0] !== mainSha || parents.length !== 3) refuse('not-a-merge');
   const [, previousMain, head] = parents;
   if (!SHA.test(previousMain) || !SHA.test(head)) refuse('not-a-merge');
-  try {
-    git('merge-base', '--is-ancestor', previousMain, head);
-  } catch {
-    refuse('branch-not-up-to-date');
-  }
+  if (!isAncestor(previousMain, head)) refuse('branch-not-up-to-date');
   const files = git('diff', '--no-renames', '--name-only', '-z', previousMain, head)
     .split('\0')
     .filter(Boolean);
@@ -197,55 +265,71 @@ export function verifyAdoption({ repo, mainSha, component, hash }) {
       pr.base?.ref === 'main'
   );
   if (merged.length !== 1) refuse('pull-request');
-  const build = findBuild(repo, { component, head, hash });
-  if (!build) refuse('no-verified-build');
-  return { ...build, head, pullRequest: merged[0].number };
+  const pullRequest = merged[0].number;
+  let published = false;
+  for (const build of publishedBuilds(repo, { component, head, hash })) {
+    published = true;
+    if (labeledHash(`${image}@${build.digest}`) !== hash) continue;
+    if (!provenanceVerified({ repo, image, digest: build.digest, head, previousMain, pullRequest })) continue;
+    return { ...build, head, pullRequest };
+  }
+  refuse(published ? 'provenance' : 'no-published-build');
 }
 
-function report(output, fields) {
+function report(fields) {
+  if (!process.env.GITHUB_OUTPUT) return;
   const line = Object.entries(fields)
     .map(([key, value]) => `${key}=${value}`)
     .join('\n');
-  if (output) appendFileSync(output, `${line}\n`);
-}
-
-function environment() {
-  const repo = process.env.GITHUB_REPOSITORY;
-  const component = process.env.COMPONENT;
-  const hash = process.env.INPUT_HASH;
-  const owner = process.env.GITHUB_REPOSITORY_OWNER;
-  if (!/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(repo || '')) throw new Error('Invalid repository');
-  if (!prebuildComponents.includes(component)) throw new Error('Unsupported prebuild component');
-  if (!HASH.test(hash || '')) throw new Error('Invalid input hash');
-  return { repo, component, hash, image: imageRepository(owner, component) };
+  appendFileSync(process.env.GITHUB_OUTPUT, `${line}\n`);
 }
 
 function summary(text) {
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${text}\n`);
 }
 
+function environment() {
+  const repo = process.env.GITHUB_REPOSITORY;
+  const component = process.env.COMPONENT;
+  const hash = process.env.INPUT_HASH;
+  if (!/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(repo || '')) throw new Error('Invalid repository');
+  if (!prebuildComponents.includes(component)) throw new Error('Unsupported prebuild component');
+  if (!HASH.test(hash || '')) throw new Error('Invalid input hash');
+  return { repo, component, hash, image: imageRepository(process.env.GITHUB_REPOSITORY_OWNER, component) };
+}
+
+// A bounded, single-line reason for an unexpected failure; never the raw output.
+const errorReason = (error) =>
+  `error:${String(error?.message || 'unknown').split('\n')[0].replace(/[^A-Za-z0-9 ._:/-]/g, '').slice(0, 120)}`;
+
 export function adopt() {
-  const { repo, component, hash, image } = environment();
-  const mainSha = process.env.GITHUB_SHA;
-  if (process.env.GITHUB_REF !== 'refs/heads/main' || !SHA.test(mainSha || '')) {
+  if (process.env.GITHUB_REF !== 'refs/heads/main' || !SHA.test(process.env.GITHUB_SHA || '')) {
     throw new Error('Adoption runs only on main');
   }
-  const target = `${image}:input-${hash}`;
+  let component = process.env.COMPONENT;
   let result;
   try {
-    if (imageExists(target)) refuse('already-prepared');
-    result = verifyAdoption({ repo, mainSha, component, hash });
-    const source = `${image}@${result.digest}`;
-    if (labeledHash(source) !== hash) refuse('image-label');
+    const context = environment();
+    component = context.component;
+    const target = `${context.image}:input-${context.hash}`;
+    if (imageDigest(target)) refuse('already-prepared');
+    result = verifyAdoption({ ...context, mainSha: process.env.GITHUB_SHA });
+    const source = `${context.image}@${result.digest}`;
+    // A carbon copy keeps the PR digest, which release retention then protects.
+    run('docker', ['buildx', 'imagetools', 'create', '--prefer-index=false', '--tag', target, source]);
+    const tagged = imageDigest(target);
+    if (tagged !== result.digest) {
+      summary(`Warning: input tag resolves to ${tagged}, not the verified ${result.digest}.`);
+      console.log(`::warning title=PR image::input tag digest ${tagged} differs from ${result.digest}`);
+    }
   } catch (error) {
-    if (!(error instanceof Refusal)) throw error;
-    report(process.env.GITHUB_OUTPUT, { adopted: 'false', reason: error.reason });
-    summary(`PR-built ${component} image not adopted: ${error.reason}; building normally.`);
-    console.log(`::notice title=PR image::${component} adopted=false reason=${error.reason}`);
-    return { adopted: false, reason: error.reason };
+    const reason = error instanceof Refusal ? error.reason : errorReason(error);
+    report({ adopted: 'false', reason });
+    summary(`PR-built ${component} image not adopted: ${reason}; building normally.`);
+    console.log(`::notice title=PR image::${component} adopted=false reason=${reason}`);
+    return { adopted: false, reason };
   }
-  run('docker', ['buildx', 'imagetools', 'create', '--tag', target, `${image}@${result.digest}`]);
-  report(process.env.GITHUB_OUTPUT, {
+  report({
     adopted: 'true',
     reason: 'verified',
     digest: result.digest,
@@ -261,13 +345,26 @@ export function adopt() {
   return { adopted: true, ...result };
 }
 
+// PR side: skipping a rebuild is only an optimization. Main verifies provenance
+// independently, so a bad pointer here can only cost a main rebuild, never trust.
 export function find() {
-  const { repo, component, hash } = environment();
-  const head = process.env.PR_HEAD;
-  if (!SHA.test(head || '')) throw new Error('Invalid PR head');
-  const build = findBuild(repo, { component, head, hash, excludeRunId: process.env.GITHUB_RUN_ID });
-  report(process.env.GITHUB_OUTPUT, build ? { found: 'true', source_run: build.runId } : { found: 'false' });
-  if (build) summary(`This head already has a verified ${component} image from run ${build.runId}; skipping the build.`);
+  let build = null;
+  try {
+    const { repo, component, hash, image } = environment();
+    const head = process.env.PR_HEAD;
+    if (!SHA.test(head || '')) throw new Error('Invalid PR head');
+    for (const candidate of publishedBuilds(repo, { component, head, hash, excludeRunId: process.env.GITHUB_RUN_ID })) {
+      if (labeledHash(`${image}@${candidate.digest}`) === hash) {
+        build = candidate;
+        break;
+      }
+    }
+  } catch (error) {
+    console.log(`::notice title=PR image::earlier build lookup failed (${errorReason(error)}); building`);
+    build = null;
+  }
+  report(build ? { found: 'true', source_run: build.runId } : { found: 'false' });
+  if (build) summary(`This head already has a published image from run ${build.runId}; skipping the build.`);
   return build;
 }
 

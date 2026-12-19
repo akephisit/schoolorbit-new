@@ -247,3 +247,36 @@ deployment workflow suite.
 - Apply the same adoption to frontend-school prepared bundles.
 - Let release preflight, maintenance entry checks and frontend staging start in parallel
   with preparation.
+
+## Revision after independent review (2026-12-19)
+
+The first review found that sections 1 and 3 did not hold against a same-repository pusher:
+- a `pull_request` run of the same head against a hostile base branch could supply the digest;
+- the recipe's host-executed snapshot selection ran PR code while the registry credential was
+  present;
+- earlier heads could poison the PR-scope compiler cache.
+
+On 2026-12-19 the owner chose full hardening. This revision supersedes those sections. The
+canonical description now lives in `docs/OPERATIONS.md` ("PR-prebuilt backend image").
+
+**PR build**
+- It uses `docker/build-push-action` directly, mirroring the recipe's final build under a parity
+  test. It has no host-executed PR code and no compiler-cache secrets, and reads only main-owned
+  caches.
+- It signs build provenance for its run-owned digest.
+- It may skip rebuilding when an earlier run of the same head published an image. This reuse is
+  an optimization only.
+
+**Main adoption**
+- Run artifacts are only pointers to candidate digests.
+- Trust requires all of:
+  - the input-hash label;
+  - `gh attestation verify`: signed by this repository's `pipeline.yml`, on a GitHub-hosted
+    runner, for `refs/pull/<n>/merge` and a `pull_request` trigger;
+  - a signed merge candidate whose parents are a main-history commit and the merged head.
+- Adoption never fails the job: errors fall back to the ordinary build.
+- It tags with `--prefer-index=false` and checks the resulting digest.
+
+**Workflow conditions**
+- `release` and `cache-refresh` state `!cancelled()` and their required upstream results.
+- The backend checkout's `fetch-depth` is quoted (`'0'`).

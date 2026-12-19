@@ -103,7 +103,8 @@ PR is merged with `merge_method: merge` and the exact gated head, dispatches the
 rejects stale or behind branches without mutating their source. Trigger changes also run the
 workflow guards in `frontend-school/tests/static/school-release-deployment.test.mjs`.
 For PR prebuild or adoption changes, run `node --test scripts/tests/pipeline-pr-image.test.mjs`:
-it uses a real Git merge fixture with fake `gh`/`docker` to check every adoption refusal and the
+it uses a real Git merge fixture with fake `gh`/`docker` to check signed-provenance verification
+(including a hostile-base merge candidate), every adoption refusal, the fallback on errors and the
 same-head reuse. Also run the retention suite `scripts/tests/prune-ghcr-versions.test.mjs` and the
 workflow guards above. Repository method/protection settings and the
 first-controller transition require the separate checks in [operations](./OPERATIONS.md).

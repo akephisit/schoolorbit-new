@@ -1251,45 +1251,61 @@ The repository variable `PR_BACKEND_PREBUILD_ENABLED=true` moves the School back
 after merge to the PR. When the variable is unset, PRs only plan and main always builds.
 
 - **PR side.** A same-repository PR whose changes select the `backend-school` runtime owner, and
-  touch no pipeline control path, plans a `prebuild` component and its input hash. The
-  `Prebuild backend-school` job is the only PR job with `packages: write`. It builds through the
-  unchanged [backend recipe](../.github/actions/build-backend-image/action.yml), reads the
-  main-owned BuildKit cache without exporting it, and pushes only the run-owned tag
-  `pr-<run>-<attempt>`. It then uploads a `pr-image-backend-school` manifest (input hash, digest,
-  PR head, run and attempt). If an earlier successful run of the same head already published a
-  matching image, the job skips the build. A selected prebuild must succeed before
-  `Pipeline gate` passes, so merging waits for it. Fork PRs never run it.
+  touch no pipeline control path, plans a `prebuild` component and its input hash.
+  - The `Prebuild backend-school` job is the only PR job with `packages: write`.
+  - It builds with `docker/build-push-action` directly, mirroring the final build of the
+    [backend recipe](../.github/actions/build-backend-image/action.yml); a parity test guards the
+    mirror. Neither the recipe's host-executed snapshot selection nor its compiler-cache secrets
+    are used, so no PR-controlled code runs on the runner while the registry credential is
+    present, and BuildKit receives no Actions runtime token. Only main-owned BuildKit caches are
+    read; nothing is exported.
+  - It pushes only the run-owned tag `pr-<run>-<attempt>`, records GitHub-signed build
+    provenance for that digest (`actions/attest-build-provenance`), and uploads a
+    `pr-image-backend-school` manifest pointing at it.
+  - If an earlier successful run of the same head already published a matching image, the job
+    skips the build. That reuse is only an optimization: main verifies every digest itself.
+  - A selected prebuild must succeed before `Pipeline gate` passes, so merging waits for it. Fork
+    PRs never run it.
 - **Main side.** Before the exact-input lookup, preparation runs
-  [`pipeline-pr-image.mjs adopt`](../scripts/lib/pipeline-pr-image.mjs). It tags
-  `input-<hash>` from the PR digest only when all of these hold:
-  - main is a two-parent merge of an up-to-date PR head;
-  - that head changed no control path (the policy's `control` pattern);
+  [`pipeline-pr-image.mjs adopt`](../scripts/lib/pipeline-pr-image.mjs). Run artifacts only
+  point at candidate digests. A digest is tagged `input-<hash>` (as a carbon copy, so its digest
+  is unchanged) only when all of these hold:
+  - main is a two-parent merge of an up-to-date PR head, and that head changed no control path
+    (the policy's `control` pattern);
   - exactly one merged same-repository PR has that head and merge commit;
-  - a successful `pull_request` Pipeline run of exactly that head has a successful gate and
-    prebuild job in its latest attempt;
-  - that run's unexpired manifest matches the run, attempt, head and main's freshly planned
-    input hash;
-  - the image's `org.schoolorbit.input-hash` label matches.
+  - the image's `org.schoolorbit.input-hash` label matches main's freshly planned input hash;
+  - `gh attestation verify` accepts its provenance as signed on a GitHub-hosted runner by this
+    repository's `pipeline.yml` for `refs/pull/<number>/merge` of that PR, from a
+    `pull_request` trigger;
+  - the signed merge candidate's second parent is the merged head and its first parent is a
+    commit of main's own history.
 
   Any miss writes `adopted=false` with a reason (`already-prepared`, `not-a-merge`,
-  `branch-not-up-to-date`, `control-paths`, `pull-request`, `no-verified-build` or `image-label`),
-  and main builds normally. API, git and registry errors fail the step. The release path,
-  manifests and acceptance are unchanged.
-- **Trust boundary.** An unchanged control path means the PR run executed main's own
-  orchestration, and the input hash covers everything it compiled. Requiring the exact merged
-  head prevents an earlier head with different workflows from supplying the digest. Write
-  collaborators remain trusted as before: they already merge without required approval, and a
-  PR workflow could already request package write. Verifying the provenance of every `input-*`
-  tag is separate follow-up work.
+  `branch-not-up-to-date`, `control-paths`, `pull-request`, `no-published-build`, `provenance`,
+  or `error:` with a bounded message), and main builds normally. Adoption never fails the
+  release. The release path, manifests and acceptance are unchanged.
+- **Trust boundary.** The certificate fields come from GitHub's OIDC token, not from workflow
+  code, so they identify the exact merge candidate the build checked out. A main-history base
+  plus an unchanged control path means that candidate ran main's own orchestration, and that
+  build ran no PR code on the host and shared no compiler cache with other heads. A run of the
+  same head against another base branch, or an earlier head's run, cannot supply an accepted
+  digest. Remaining trust is unchanged from before: a write collaborator can still merge without
+  required approval, and a PR workflow that changes control paths can request package write and
+  push tags directly. Verifying the provenance of every `input-*` tag before reuse is separate
+  follow-up work.
+- **Release conditions.** `Pipeline gate` runs with `always()` after the prebuild job, which main
+  skips. `release` and `cache-refresh` therefore state `!cancelled()` and the required upstream
+  results explicitly; an implicit `success()` would skip every main release.
 - **Caches.** An adopted release compiles nothing on main. The non-blocking `cache-refresh` job
-  rebuilds after a successful release with main cache exporters and publishes no image, so
-  later PR builds keep reading current main caches. Its failure never fails a release.
+  rebuilds after a successful release with main cache exporters and publishes no image, so later
+  builds keep reading current main caches. Its failure never fails a release.
 - **Retention.** GHCR retention deletes versions tagged only `pr-<run>-<attempt>` once they are
   older than 14 days. An adopted version also carries `input-<hash>` and follows the newest-N
   release rule.
 - **Effect.** A PR build that finishes before merge removes the 6–10 minute backend
-  preparation from the post-merge path. A PR marked ready right after its last push still waits
-  for that build before merging.
+  preparation from the post-merge path. PR builds compile without the compiler cache, so they
+  can take a few minutes longer than main builds. A PR marked ready right after its last push
+  still waits for its build before merging.
 
 ### Build, deployment timing, and image retention
 
