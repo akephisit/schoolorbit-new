@@ -310,7 +310,7 @@ test('retention covers prepared input tags and preserves the accepted older comp
     assert.ok(!candidates.some(x => x.id === inventory[34].id));
 });
 
-// PR prebuilds: unadopted run-owned tags expire after 14 days; adopted ones are releases.
+// PR prebuilds: unadopted run-owned tags expire after 21 days; adopted ones are releases.
 test('retention removes old unadopted PR prebuilds and treats adopted ones as releases', () => {
 	const now = Date.UTC(2026, 11, 31);
 	const version = (id, days, tags) => ({
@@ -320,8 +320,8 @@ test('retention removes old unadopted PR prebuilds and treats adopted ones as re
 	});
 	const inventory = [
 		...releaseInventory(30).map((entry) => ({ ...entry, created_at: new Date(now - 24 * 60 * 60 * 1000).toISOString() })),
-		version(3001, 15, ['pr-501-1']),
-		version(3002, 13, ['pr-502-1']),
+		version(3001, 22, ['pr-501-1']),
+		version(3002, 20, ['pr-502-1']),
 		version(3003, 40, ['pr-503-1', 'input-' + 'c'.repeat(64)]),
 		version(3004, 40, ['pr-504-1', 'attestation']),
 		version(3005, 40, ['pr-0-1']),

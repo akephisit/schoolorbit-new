@@ -1257,7 +1257,7 @@ test('PR prebuilds stay same-repository, run-owned and adopted only before the r
 	for (const id of ['adoption-node', 'adoption']) {
 		const step = prepare.jobs.prepare.steps.find((entry) => entry.id === id);
 		assert.equal(step['continue-on-error'], true, id);
-		assert.ok(step['timeout-minutes'] > 0 && step['timeout-minutes'] <= 10, id);
+		assert.ok(step['timeout-minutes'] > 0 && step['timeout-minutes'] <= 4, id);
 	}
 	const steps = prepare.jobs.prepare.steps.map((step) => step.name || step.uses);
 	const adoption = prepare.jobs.prepare.steps.find((step) => step.id === 'adoption');
@@ -1266,8 +1266,32 @@ test('PR prebuilds stay same-repository, run-owned and adopted only before the r
 	assert.match(adoption.if, /vars\.PR_BACKEND_PREBUILD_ENABLED == 'true'/);
 	assert.equal(adoption.run, 'node scripts/lib/pipeline-pr-image.mjs adopt');
 
+	const node = prebuild.steps.find((step) => step.uses === 'actions/setup-node@v6');
+	assert.equal(node.with['package-manager-cache'], false);
+
 	const refresh = pipeline.jobs['cache-refresh'];
 	assert.equal(refresh['continue-on-error'], true);
+	// The cache refresh mirrors the recipe's trusted final build so it warms the caches
+	// that later artifact builds read.
+	const refreshArgs = refresh.steps.find((step) => step.uses === 'docker/build-push-action@v7');
+	assert.equal(refreshArgs.uses, final.uses);
+	for (const key of ['target', 'platforms'])
+		assert.equal(refreshArgs.with[key], final.with[key], key);
+	assert.equal(final.with['cache-from'], '${{ inputs.cache_from }}');
+	assert.equal(final.with['cache-to'], '${{ inputs.cache_to }}');
+	assert.equal(refreshArgs.with['cache-from'], '${{ steps.backend-cache.outputs.from }}');
+	assert.equal(refreshArgs.with['cache-to'], '${{ steps.backend-cache.outputs.to }}');
+	assert.equal(refreshArgs.with.context, './backend-school');
+	assert.equal(
+		refreshArgs.with['build-args'].trim(),
+		'SCHOOL_COMPILER_CACHE=gha\nSCHOOL_CARGO_BUILD_STAGE=fresh-builder'
+	);
+	assert.deepEqual(final.with['build-args'].trim().split('\n').slice(0, 2), [
+		'SCHOOL_COMPILER_CACHE=gha',
+		'SCHOOL_CARGO_BUILD_STAGE=${{ steps.select.outputs.stage }}'
+	]);
+	assert.match(refreshArgs.with['secret-envs'], /sccache_gha_url=ACTIONS_RESULTS_URL/);
+	assert.match(refreshArgs.with['secret-envs'], /sccache_gha_token=ACTIONS_RUNTIME_TOKEN/);
 	assert.ok(refresh.needs.includes('release'));
 	const refreshBuild = refresh.steps.find((step) => step.uses === 'docker/build-push-action@v7');
 	assert.equal(refreshBuild.with.outputs, 'type=cacheonly');

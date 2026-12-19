@@ -152,6 +152,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version-file: .node-version
+          package-manager-cache: false
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -251,6 +252,7 @@ jobs:
       packages: write
   # After an adopted release, main did not compile, so refresh main-owned compiler and
   # BuildKit caches off the critical path. It publishes no image and cannot fail a release.
+  # Its build mirrors the recipe's trusted final build (guarded by a parity test).
   cache-refresh:
     needs:
       - plan

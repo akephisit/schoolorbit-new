@@ -258,7 +258,8 @@ const refusals = [
   ['control-paths', null, { prFile: 'scripts/lib/pipeline-policy.mjs' }],
   ['not-a-merge', null, { fastForward: true }],
   ['branch-not-up-to-date', null, { behind: true }],
-  ['dockerfile', null, { prFile: 'backend-school/Dockerfile' }],
+  ['blocked-input', null, { prFile: 'backend-school/Dockerfile' }],
+  ['blocked-input', null, { prFile: '.node-version' }],
   ['pull-request', (f) => mergedPull(f, { base: { ref: 'release' } })],
   ['pull-request', (f) => mergedPull(f, { merge_commit_sha: 'c'.repeat(40) })],
   ['pull-request', (f) => mergedPull(f, { head: { sha: f.head, repo: { full_name: 'fork/school' } } })],
@@ -409,7 +410,7 @@ test('registry and API failures fall back to the ordinary build', (t) => {
   }
 });
 
-test('adoption makes a carbon copy and warns when the tag digest differs', (t) => {
+test('adoption makes a carbon copy and never vouches for a tag that drifted', (t) => {
   const f = adoptable(t);
   assert.equal(f.exec('adopt').status, 0);
   const create = f.calls().find((call) => call[0] === 'docker' && call[3] === 'create');
@@ -418,7 +419,7 @@ test('adoption makes a carbon copy and warns when the tag digest differs', (t) =
   drift.docker.taggedDigest = `sha256:${'9'.repeat(64)}`;
   const result = drift.exec('adopt');
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(drift.outputs().adopted, 'true');
+  assert.deepEqual(drift.outputs(), { adopted: 'false', reason: 'tag-mismatch' });
   assert.match(result.stdout, /::warning title=PR image::input tag digest/);
 });
 
@@ -468,4 +469,5 @@ test('only backend-school runtime changes without control paths are prebuilt', (
   assert.deepEqual(prebuildSelection(['backend-admin/src/main.rs']), []);
   assert.deepEqual(prebuildSelection(['docs/OPERATIONS.md']), []);
   assert.deepEqual(prebuildSelection(['backend-school/src/main.rs', 'backend-school/Dockerfile']), []);
+  assert.deepEqual(prebuildSelection(['backend-school/src/main.rs', '.node-version']), []);
 });

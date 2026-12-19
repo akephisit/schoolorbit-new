@@ -14,7 +14,8 @@ const SHA_TAG = /^[0-9a-f]{40}$/;
 const RELEASE_TAG = /^(?:[0-9a-f]{40}|input-[0-9a-f]{64})$/;
 // Run-owned PR prebuild tags. An adopted image also carries an input tag and is a release.
 const PR_TAG = /^pr-[1-9][0-9]*-[1-9][0-9]*$/;
-const PR_ONLY_GRACE_MS = 14 * 24 * 60 * 60 * 1000;
+// Longer than the 14-day manifest artifact retention, so an adoption can never race deletion.
+const PR_ONLY_GRACE_MS = 21 * 24 * 60 * 60 * 1000;
 const managedTag = (tag) => RELEASE_TAG.test(tag) || PR_TAG.test(tag);
 const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
 const MAX_DELETIONS = 100;

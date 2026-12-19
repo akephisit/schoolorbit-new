@@ -1251,16 +1251,18 @@ The repository variable `PR_BACKEND_PREBUILD_ENABLED=true` moves the School back
 after merge to the PR. When the variable is unset, PRs only plan and main always builds.
 
 - **PR side.** A same-repository PR whose changes select the `backend-school` runtime owner,
-  touch no pipeline control path and leave the backend `Dockerfile` unchanged (its syntax line can
-  select a BuildKit frontend) plans a `prebuild` component and its input hash.
+  touch no pipeline control path and leave the backend `Dockerfile` (its syntax line can select a
+  BuildKit frontend) and `.node-version` (the host Node runtime) unchanged plans a `prebuild`
+  component and its input hash.
   - The `Prebuild backend-school` job is the only PR job with `packages: write`.
   - It builds through the [backend recipe](../.github/actions/build-backend-image/action.yml) with
     `untrusted_source: "true"`. That mode skips the recipe's host-run snapshot selection (which
     imports repository Python), builds the plain `fresh-builder` path and passes no compiler-cache
-    secrets, so BuildKit receives no Actions runtime token. Only main-owned BuildKit caches are
-    read; nothing is exported. The job's own host steps run only control-path scripts, and
-    artifact archives are read with isolated Python in an empty directory, so repository files
-    cannot shadow its modules.
+    secrets, so BuildKit receives no Actions runtime token. It reads only the BuildKit cache that
+    main writes and exports nothing; that cache is main-written by policy, not by credential, as
+    the trust boundary below notes. The job's own host steps run only control-path scripts, with
+    setup-node package caching off, and artifact archives are read with isolated Python in an
+    empty directory, so repository files cannot shadow its modules.
   - It pushes only the run-owned tag `pr-<run>-<attempt>`, records GitHub-signed build
     provenance for that digest (`actions/attest-build-provenance`), and uploads a
     `pr-image-backend-school` manifest pointing at it.
@@ -1283,12 +1285,16 @@ after merge to the PR. When the variable is unset, PRs only plan and main always
     commit of main's own history.
 
   Any miss writes `adopted=false` with a reason (`already-prepared`, `not-a-merge`,
-  `branch-not-up-to-date`, `control-paths`, `dockerfile`, `pull-request`, `no-published-build`,
-  `provenance`, or `error:` with a bounded message), and main builds normally. Every external
-  call is time-bounded, and the adoption steps use `continue-on-error` with step timeouts, so
-  adoption can neither fail nor stall the release. If the carbon-copy tag ever resolved to a
-  different digest, adoption warns; the tag still holds the verified content. The release path,
-  manifests and acceptance are unchanged.
+  `branch-not-up-to-date`, `control-paths`, `blocked-input`, `pull-request`,
+  `no-published-build`, `provenance`, `tag-mismatch`, or `error:` with a bounded message), and
+  main builds normally. Each external call is bounded to 60 seconds, and the adoption steps use
+  `continue-on-error` with 3- and 4-minute step timeouts. The preparation job's timeout grows by
+  that bound, so adoption can neither fail the release nor push a cold build past its limit. A
+  carbon-copy tag that resolves to another digest means a concurrent writer: adoption reports
+  `tag-mismatch` and does not vouch for it, and the existing exact-input lookup then treats that
+  tag like any other `input-*` tag. Re-running only a failed PR job creates a new attempt whose
+  earlier jobs do not match it, so such a run is never adopted and main builds normally. The
+  release path, manifests and acceptance are unchanged.
 - **Trust boundary.** The certificate fields come from GitHub's OIDC token, not from workflow
   code, so they identify the exact merge candidate the build checked out. A main-history base
   plus an unchanged control path means that candidate ran main's own orchestration, and that
@@ -1303,9 +1309,10 @@ after merge to the PR. When the variable is unset, PRs only plan and main always
   results explicitly; an implicit `success()` would skip every main release.
 - **Caches.** An adopted release compiles nothing on main. The non-blocking `cache-refresh` job
   rebuilds after a successful release with main cache exporters and publishes no image, so later
-  builds keep reading current main caches. Its failure never fails a release.
+  builds keep reading current main caches. Its build mirrors the recipe's trusted final build
+  under a parity test. Its failure never fails a release.
 - **Retention.** GHCR retention deletes versions tagged only `pr-<run>-<attempt>` once they are
-  older than 14 days. An adopted version also carries `input-<hash>` and follows the newest-N
+  older than 21 days, longer than the 14-day manifest artifacts that can point at them. An adopted version also carries `input-<hash>` and follows the newest-N
   release rule.
 - **Effect.** A PR build that finishes before merge removes the 6–10 minute backend
   preparation from the post-merge path. PR builds compile without the compiler cache, so they

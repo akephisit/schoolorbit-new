@@ -42,7 +42,7 @@ const run = (command, args, options = {}) =>
     encoding: 'utf8',
     maxBuffer: 16 * 1024 * 1024,
     stdio: ['ignore', 'pipe', 'pipe'],
-    timeout: 180_000,
+    timeout: 60_000,
     killSignal: 'SIGKILL',
     ...options
   });
@@ -77,7 +77,7 @@ function readArtifact(repo, artifact, name) {
       archive,
       execFileSync('gh', ['api', `/repos/${repo}/actions/artifacts/${artifact.id}/zip`], {
         maxBuffer: 1024 * 1024,
-        timeout: 180_000,
+        timeout: 60_000,
         killSignal: 'SIGKILL'
       })
     );
@@ -266,7 +266,7 @@ export function verifyAdoption({ repo, image, mainSha, component, hash }) {
     .split('\0')
     .filter(Boolean);
   if (controlPathChanged(files)) refuse('control-paths');
-  if (files.some(prebuildBlocked)) refuse('dockerfile');
+  if (files.some(prebuildBlocked)) refuse('blocked-input');
   const merged = api(`/repos/${repo}/commits/${head}/pulls?per_page=100`).filter(
     (pr) =>
       pr.merged_at &&
@@ -330,8 +330,9 @@ export function adopt() {
     run('docker', ['buildx', 'imagetools', 'create', '--prefer-index=false', '--tag', target, source]);
     const tagged = imageDigest(target);
     if (tagged !== result.digest) {
-      summary(`Warning: input tag resolves to ${tagged}, not the verified ${result.digest}.`);
+      // Only a concurrent writer of the tag can cause this; never vouch for its content.
       console.log(`::warning title=PR image::input tag digest ${tagged} differs from ${result.digest}`);
+      refuse('tag-mismatch');
     }
   } catch (error) {
     const reason = error instanceof Refusal ? error.reason : errorReason(error);

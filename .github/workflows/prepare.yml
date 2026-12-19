@@ -14,7 +14,8 @@ jobs:
   prepare:
     name: Prepare ${{ matrix.component }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # 45 minutes of build plus the bounded optional adoption steps (3 + 4 minutes).
+    timeout-minutes: 52
     strategy:
       fail-fast: false
       matrix:
@@ -97,14 +98,15 @@ jobs:
         id: adoption-node
         if: matrix.component == 'backend-school' && github.ref == 'refs/heads/main' && vars.PR_BACKEND_PREBUILD_ENABLED == 'true'
         continue-on-error: true
-        timeout-minutes: 5
+        timeout-minutes: 3
         with:
           node-version-file: .node-version
+          package-manager-cache: false
       - name: Adopt the merged PR's verified image
         id: adoption
         if: steps.adoption-node.outcome == 'success' && matrix.component == 'backend-school' && github.ref == 'refs/heads/main' && vars.PR_BACKEND_PREBUILD_ENABLED == 'true'
         continue-on-error: true
-        timeout-minutes: 10
+        timeout-minutes: 4
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/lib/pipeline-pr-image.mjs adopt

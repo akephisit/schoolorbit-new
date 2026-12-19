@@ -61,9 +61,10 @@ export function controlPathChanged(files) {
   return files.some((file) => control.test(file));
 }
 
-// A changed Dockerfile can select its own BuildKit frontend through its syntax line,
-// so an unmerged one is never prebuilt.
-export const prebuildBlocked = (file) => /^backend-[a-z]+\/Dockerfile$/.test(file);
+// A changed Dockerfile can select its own BuildKit frontend through its syntax line, and
+// .node-version selects the Node runtime of the credentialed prebuild host steps, so an
+// unmerged change to either is never prebuilt.
+export const prebuildBlocked = (file) => /^backend-[a-z]+\/Dockerfile$/.test(file) || file === '.node-version';
 
 export function prebuildSelection(files) {
   if (controlPathChanged(files) || files.some(prebuildBlocked)) return [];

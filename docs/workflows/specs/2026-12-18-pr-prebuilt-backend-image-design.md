@@ -296,3 +296,21 @@ Within the owner's full-hardening decision:
 - The signer URI must match exactly.
 - External calls are time-bounded, and the adoption steps use `continue-on-error` with timeouts.
 - The full-history checkout applies only while the variable is enabled.
+
+## Third review follow-up (2026-12-19)
+
+Where sections 1–4 above conflict with the revisions, the revisions and `docs/OPERATIONS.md` are
+authoritative.
+
+In particular:
+- PR builds use no PR-scope compiler cache and go through the recipe's untrusted mode.
+- Same-head reuse exists as an optimization.
+- `cache-refresh` mirrors the recipe under a parity test instead of calling it.
+
+Follow-up changes:
+- Calls are bounded to 60 seconds and the adoption steps to 3 and 4 minutes, and the preparation
+  job timeout grows by that bound.
+- A drifted tag is refused as `tag-mismatch`.
+- `.node-version` changes are blocked like Dockerfile changes.
+- The prebuild's setup-node does no package caching.
+- PR-only images are kept 21 days.
