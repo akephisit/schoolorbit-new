@@ -1069,10 +1069,8 @@ are callable component implementations, with no separate push or manual writers.
 
 The flow is `plan → selected artifact preparation → Pipeline gate → production lock
 → recheck main/baselines → read-only private preflight → universal maintenance → selected deployment → readiness/acceptance
-→ publish accepted baselines → open maintenance`. PRs plan affected scopes and require an up-to-date main base;
-when enabled, same-repository PRs also prebuild the School backend image (see
-[PR-prebuilt backend image](#pr-prebuilt-backend-image)). Main builds or adopts selected immutable
-images and builds frontend bundles. Test suites execute on developer machines before a ready PR, as described
+→ publish accepted baselines → open maintenance`. PRs only plan affected scopes and require an up-to-date main base. Main builds selected immutable
+images and frontend bundles. Test suites execute on developer machines before a ready PR, as described
 in [Testing](./TESTING.md); GitHub neither runs those suites nor imports local test results.
 All production mutations, including Admin and tenant provisioning, share `schoolorbit-production`
 with cancellation disabled. Cloudflare Workers Builds must remain disconnected from the managed
@@ -1244,83 +1242,6 @@ Pipeline gate pass, a maintainer merges this transition PR with `Create a merge 
 team PRs use the updated controller automatically. Do not bypass PR/status checks or rewrite old
 history to add graph connections. If repository administration is unavailable, keep the transition
 PR in draft and report the exact settings that remain unverified or unapplied.
-
-### PR-prebuilt backend image
-
-The repository variable `PR_BACKEND_PREBUILD_ENABLED=true` moves the School backend compile from
-after merge to the PR. When the variable is unset, PRs only plan and main always builds.
-
-- **PR side.** A same-repository PR whose changes select the `backend-school` runtime owner,
-  touch no pipeline control path and leave the backend `Dockerfile` (its syntax line can select a
-  BuildKit frontend) and `.node-version` (the host Node runtime) unchanged plans a `prebuild`
-  component and its input hash.
-  - The `Prebuild backend-school` job is the only PR job with `packages: write`.
-  - It builds through the [backend recipe](../.github/actions/build-backend-image/action.yml) with
-    `untrusted_source: "true"`. That mode skips the recipe's host-run snapshot selection (which
-    imports repository Python), builds the plain `fresh-builder` path and passes no compiler-cache
-    secrets, so BuildKit receives no Actions runtime token. It reads only the BuildKit cache that
-    main writes and exports nothing; that cache is main-written by policy, not by credential, as
-    the trust boundary below notes. The job's own host steps run only control-path scripts, with
-    setup-node package caching off, and artifact archives are read with isolated Python in an
-    empty directory, so repository files cannot shadow its modules.
-  - It pushes only the run-owned tag `pr-<run>-<attempt>`, records GitHub-signed build
-    provenance for that digest (`actions/attest-build-provenance`), and uploads a
-    `pr-image-backend-school` manifest pointing at it.
-  - If an earlier successful run of the same head already published a matching image, the job
-    skips the build. That reuse is only an optimization: main verifies every digest itself.
-  - A selected prebuild must succeed before `Pipeline gate` passes, so merging waits for it. Fork
-    PRs never run it.
-- **Main side.** Before the exact-input lookup, preparation runs
-  [`pipeline-pr-image.mjs adopt`](../scripts/lib/pipeline-pr-image.mjs). Run artifacts only
-  point at candidate digests. A digest is tagged `input-<hash>` (as a carbon copy, so its digest
-  is unchanged) only when all of these hold:
-  - main is a two-parent merge of an up-to-date PR head, and that head changed no control path
-    (the policy's `control` pattern);
-  - exactly one merged same-repository PR has that head and merge commit;
-  - the image's `org.schoolorbit.input-hash` label matches main's freshly planned input hash;
-  - `gh attestation verify` accepts its provenance as signed on a GitHub-hosted runner by this
-    repository's `pipeline.yml@refs/pull/<number>/merge` of that PR (signer URI and source ref
-    both exact), from a `pull_request` trigger;
-  - the signed merge candidate's second parent is the merged head and its first parent is a
-    commit of main's own history.
-
-  Any miss writes `adopted=false` with a reason (`already-prepared`, `not-a-merge`,
-  `branch-not-up-to-date`, `control-paths`, `blocked-input`, `pull-request`,
-  `no-published-build`, `provenance`, `tag-mismatch`, or `error:` with a bounded message), and
-  main builds normally. Each external call is bounded to 60 seconds, and the adoption steps use
-  `continue-on-error` with 3- and 4-minute step timeouts. The preparation job's timeout grows by
-  that bound, so adoption can neither fail the release nor push a cold build past its limit. A
-  carbon-copy tag that resolves to another digest means a concurrent writer: adoption reports
-  `tag-mismatch` and does not vouch for it, and the existing exact-input lookup then treats that
-  tag like any other `input-*` tag. Re-running only a failed PR job creates a new attempt whose
-  earlier jobs do not match it, so such a run is never adopted and main builds normally. The
-  release path, manifests and acceptance are unchanged.
-- **Trust boundary.** The certificate fields come from GitHub's OIDC token, not from workflow
-  code, so they identify the exact merge candidate the build checked out. A main-history base
-  plus an unchanged control path means that candidate ran main's own orchestration, and that
-  build ran no PR code on the host and shared no compiler cache with other heads. A run of the
-  same head against another base branch, or an earlier head's run, cannot supply an accepted
-  digest. Remaining trust is unchanged from before: a write collaborator can still merge without
-  required approval, and a PR workflow that changes control paths can request package write and
-  push tags directly. Verifying the provenance of every `input-*` tag before reuse is separate
-  follow-up work.
-- **Release conditions.** `Pipeline gate` runs with `always()` after the prebuild job, which main
-  skips. `release` and `cache-refresh` therefore state `!cancelled()` and the required upstream
-  results explicitly; an implicit `success()` would skip every main release.
-- **Caches.** An adopted release compiles nothing on main. The non-blocking `cache-refresh` job
-  rebuilds after a successful release with main cache exporters and publishes no image, so later
-  builds keep reading current main caches. Its build mirrors the recipe's trusted final build
-  under a parity test. Its failure never fails a release.
-- **Retention.** GHCR retention deletes versions tagged only `pr-<run>-<attempt>` once they are
-  older than 21 days, longer than the 14-day manifest artifacts that can point at them. An adopted version also carries `input-<hash>` and follows the newest-N
-  release rule.
-- **Effect.** A PR build that finishes before merge removes the 6–10 minute backend
-  preparation from the post-merge path. PR builds compile without the compiler cache, so they
-  can take a few minutes longer than main builds. An adopted image reuses the PR build's base
-  layers, which can be up to 14 days older than a fresh main build would pull. Adding the
-  recipe's untrusted-source input changed the backend recipe, so each backend's first main
-  preparation after this change rebuilds once. A PR marked ready right after its last push
-  still waits for its build before merging.
 
 ### Build, deployment timing, and image retention
 
