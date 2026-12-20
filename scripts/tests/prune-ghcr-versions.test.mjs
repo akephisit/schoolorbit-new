@@ -310,32 +310,6 @@ test('retention covers prepared input tags and preserves the accepted older comp
     assert.ok(!candidates.some(x => x.id === inventory[34].id));
 });
 
-// PR prebuilds: unadopted run-owned tags expire after 21 days; adopted ones are releases.
-test('retention removes old unadopted PR prebuilds and treats adopted ones as releases', () => {
-	const now = Date.UTC(2026, 11, 31);
-	const version = (id, days, tags) => ({
-		id,
-		created_at: new Date(now - days * 24 * 60 * 60 * 1000).toISOString(),
-		metadata: { package_type: 'container', container: { tags } }
-	});
-	const inventory = [
-		...releaseInventory(30).map((entry) => ({ ...entry, created_at: new Date(now - 24 * 60 * 60 * 1000).toISOString() })),
-		version(3001, 22, ['pr-501-1']),
-		version(3002, 20, ['pr-502-1']),
-		version(3003, 40, ['pr-503-1', 'input-' + 'c'.repeat(64)]),
-		version(3004, 40, ['pr-504-1', 'attestation']),
-		version(3005, 40, ['pr-0-1']),
-		version(3006, 2, ['pr-506-2', 'input-' + 'd'.repeat(64)])
-	];
-	const ids = selectDeletionCandidates(inventory, 30, [], now).map(({ id }) => id);
-	// Adopted versions follow the newest-N release rule: 3006 is the 31st newest release.
-	assert.deepEqual(ids.sort(), [3001, 3003, 3006]);
-	assert.ok(!ids.includes(3002), 'young PR prebuild kept');
-	assert.ok(!ids.includes(3004) && !ids.includes(3005), 'unknown tags are never deleted');
-	assert.ok(selectDeletionCandidates(inventory, 31, [], now).every(({ id }) => id !== 3006));
-	assert.throws(() => selectDeletionCandidates(inventory, 30, [], Number.NaN), /retention clock/);
-});
-
 function cacheInventory(count) {
 	return releaseInventory(count).map((version) => ({ ...version, metadata: { package_type: 'container', container: { tags: [] } } }));
 }

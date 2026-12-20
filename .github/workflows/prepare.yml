@@ -9,13 +9,11 @@ permissions:
   contents: read
   actions: read
   packages: write
-  attestations: read
 jobs:
   prepare:
     name: Prepare ${{ matrix.component }}
     runs-on: ubuntu-24.04
-    # 45 minutes of build plus the bounded optional adoption steps (3 + 4 minutes).
-    timeout-minutes: 52
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -32,10 +30,6 @@ jobs:
       SCHOOL_CARGO_SNAPSHOT_ENABLED: "false"
     steps:
       - uses: actions/checkout@v6
-        with:
-          # PR image adoption inspects the merge commit's parents and the PR's own changes.
-          # Quoted: a bare 0 is falsy in expressions and would always select 1.
-          fetch-depth: ${{ matrix.component == 'backend-school' && vars.PR_BACKEND_PREBUILD_ENABLED == 'true' && '0' || '1' }}
       - uses: actions/setup-node@v6
         if: startsWith(matrix.component, 'frontend-')
         with:
@@ -93,38 +87,6 @@ jobs:
       - name: Verify registry-only image tooling
         if: startsWith(matrix.component, 'backend-')
         run: docker buildx imagetools inspect --help >/dev/null
-      # Adoption is an optimization: neither step can fail or stall the release.
-      - uses: actions/setup-node@v6
-        id: adoption-node
-        if: matrix.component == 'backend-school' && github.ref == 'refs/heads/main' && vars.PR_BACKEND_PREBUILD_ENABLED == 'true'
-        continue-on-error: true
-        timeout-minutes: 3
-        with:
-          node-version-file: .node-version
-          package-manager-cache: false
-      - name: Adopt the merged PR's verified image
-        id: adoption
-        if: steps.adoption-node.outcome == 'success' && matrix.component == 'backend-school' && github.ref == 'refs/heads/main' && vars.PR_BACKEND_PREBUILD_ENABLED == 'true'
-        continue-on-error: true
-        timeout-minutes: 4
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/lib/pipeline-pr-image.mjs adopt
-      - name: Mark the adopted image for the post-release cache refresh
-        if: steps.adoption.outputs.adopted == 'true'
-        env:
-          DIGEST: ${{ steps.adoption.outputs.digest }}
-          SOURCE_RUN: ${{ steps.adoption.outputs.source_run }}
-        run: jq -n --arg digest "$DIGEST" --arg sourceRun "$SOURCE_RUN" '{digest:$digest,sourceRun:$sourceRun}' > "$RUNNER_TEMP/adoption.json"
-      - name: Publish the adoption marker
-        if: steps.adoption.outputs.adopted == 'true'
-        uses: actions/upload-artifact@v6
-        with:
-          overwrite: true
-          name: pr-image-adoption-${{ matrix.component }}
-          path: ${{ runner.temp }}/adoption.json
-          retention-days: 14
-          if-no-files-found: error
       - name: Find exact reusable OCI inputs
         if: startsWith(matrix.component, 'backend-')
         id: image

@@ -53,25 +53,6 @@ const releaseOwners = {
   ]
 };
 
-// PR-built images are adopted only when the PR left pipeline control unchanged,
-// so the build ran main's own orchestration. See docs/OPERATIONS.md.
-export const prebuildComponents = ['backend-school'];
-
-export function controlPathChanged(files) {
-  return files.some((file) => control.test(file));
-}
-
-// A changed Dockerfile can select its own BuildKit frontend through its syntax line, and
-// .node-version selects the Node runtime of the credentialed prebuild host steps, so an
-// unmerged change to either is never prebuilt.
-export const prebuildBlocked = (file) => /^backend-[a-z]+\/Dockerfile$/.test(file) || file === '.node-version';
-
-export function prebuildSelection(files) {
-  if (controlPathChanged(files) || files.some(prebuildBlocked)) return [];
-  const { deploy } = classify(files);
-  return prebuildComponents.filter((part) => deploy.includes(part));
-}
-
 export function classify(files) {
   const verify = new Set(['documentation']);
   const deploy = new Set();
