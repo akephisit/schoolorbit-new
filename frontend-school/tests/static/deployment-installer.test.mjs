@@ -1229,7 +1229,8 @@ test('local verification retains every API, architecture and database consumer g
 	const runner = await readRepo('scripts/pipeline.mjs');
 	const database = await readRepo('scripts/test_school_database_suite.sh');
 	assert.equal(d.jobs.verify, undefined);
-	assert.deepEqual(d.jobs.gate.needs, ['plan', 'prepare']);
+	// The gate may require builds (main preparation and the PR prebuild), never test suites.
+	assert.deepEqual(d.jobs.gate.needs, ['plan', 'prepare', 'prebuild']);
 	assert.match(runner, /cargo.*'fmt'.*'--all'/);
 	assert.match(runner, /'check', '--workspace', '--all-targets'/);
 	for (const target of ['database_execution_architecture', 'static_architecture']) {
