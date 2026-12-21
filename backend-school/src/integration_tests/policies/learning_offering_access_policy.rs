@@ -61,6 +61,63 @@ mod tests {
         apply_phase_b_runtime_migrations(&pool).await.unwrap();
         // Current runtime queries require the complete schema, not a historical cutoff.
         run_test_migrations(&pool).await;
+        // Migration 157 keeps only offerings from the published delivery, so the fixture's draft
+        // ACAD-ACT activity no longer survives. Recreate that unit-owned, assigned activity on the
+        // current schema in the same term as the actor's math assignment.
+        sqlx::raw_sql(
+            r#"
+            WITH source AS (
+                SELECT learning_group.* FROM learning_groups learning_group
+                JOIN learning_group_teachers teacher ON teacher.learning_group_id = learning_group.id
+                WHERE teacher.teacher_id = '50000000-0000-0000-0000-000000000002'
+                ORDER BY learning_group.id LIMIT 1
+            ), offering AS (
+                INSERT INTO learning_offerings (
+                    id, academic_term_id, academic_year_id, kind, code_snapshot, name_snapshot,
+                    owning_organization_unit_id, weekly_period_target
+                )
+                SELECT 'c4000000-0000-0000-0000-000000000001', academic_term_id, academic_year_id,
+                       'activity', 'ACT-POLICY', 'Policy activity',
+                       'c5e06a47-ebf6-40f6-bbf9-59c509e842f2', 1
+                FROM source
+                RETURNING id, academic_term_id, academic_year_id
+            ), details AS (
+                INSERT INTO activity_offering_details (
+                    learning_offering_id, academic_term_id, academic_year_id, activity_version_id,
+                    activity_id, registration_type, scheduling_mode, hours,
+                    attendance_requirement, pass_criteria
+                )
+                SELECT offering.id, offering.academic_term_id, offering.academic_year_id,
+                       version.id, version.activity_id, 'assigned', 'independent', 1,
+                       '{"minimumPercent":null,"requiredSessions":null}'::jsonb,
+                       '{"requireAttendance":false,"requireTeacherConfirmation":true,"outcomes":["pass","fail"]}'::jsonb
+                FROM offering
+                CROSS JOIN LATERAL (
+                    SELECT version.id, version.activity_id FROM activity_versions version
+                    JOIN activities activity ON activity.id = version.activity_id
+                    WHERE activity.owning_organization_unit_id = 'c5e06a47-ebf6-40f6-bbf9-59c509e842f2'
+                    ORDER BY version.id LIMIT 1
+                ) version
+            ), learning_group AS (
+                INSERT INTO learning_groups
+                SELECT (jsonb_populate_record(NULL::learning_groups, to_jsonb(source) || jsonb_build_object(
+                    'id', 'c4000000-0000-0000-0000-000000000002',
+                    'learning_offering_id', offering.id,
+                    'code', 'ACT-POLICY'))).*
+                FROM source CROSS JOIN offering
+                RETURNING id, academic_term_id, academic_year_id
+            )
+            INSERT INTO learning_group_teachers (
+                id, learning_group_id, academic_term_id, academic_year_id, teacher_id, role
+            )
+            SELECT 'c4000000-0000-0000-0000-000000000003', id, academic_term_id, academic_year_id,
+                   '50000000-0000-0000-0000-000000000002', 'primary'
+            FROM learning_group;
+            "#,
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
 
         sqlx::raw_sql(
             r#"
