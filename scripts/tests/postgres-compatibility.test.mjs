@@ -66,7 +66,7 @@ test('timetable subject group scope selects its real database regression and rej
 test('zero course periods scope selects its database lifecycle and refuses empty or failed tests', async () => {
     const passing = await runStub('positive', 'course-zero-periods');
     assert.equal(passing.status, 0, passing.stderr);
-    assert.deepEqual(passing.calls, [['test', '--test', 'delivery_versions', 'zero_course_periods_preserve_delivery_and_require_removing_existing_lessons', '--', '--exact', '--nocapture']]);
+    assert.deepEqual(passing.calls, [['test', '--test', 'delivery_versions', 'zero_course_periods_preserve_current_facts_until_explicit_placement_removal', '--', '--exact', '--nocapture']]);
     assert.notEqual((await runStub('zero', 'course-zero-periods')).status, 0);
     assert.equal((await runStub('failure', 'course-zero-periods')).status, 47);
 });

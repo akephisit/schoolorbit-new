@@ -5280,18 +5280,42 @@ async fn curriculum_publication_rejects_missing_official_catalog_metrics() {
 }
 
 async fn publication_actual_evidence(pool: &PgPool) -> serde_json::Value {
-    sqlx::query_scalar(
-        "SELECT jsonb_build_object(
-        'rooms',(SELECT jsonb_agg(to_jsonb(r) ORDER BY id) FROM homerooms r),
-        'students',(SELECT jsonb_agg(to_jsonb(r) ORDER BY id) FROM student_academic_years r),
-        'targets',(SELECT jsonb_agg(to_jsonb(r) ORDER BY id) FROM learning_offering_targets r),
-        'deliveries',(SELECT jsonb_agg(to_jsonb(r) ORDER BY id) FROM academic_delivery_versions r),
-        'timetables',(SELECT jsonb_agg(to_jsonb(r) ORDER BY id) FROM academic_timetable_versions r),
-        'blocks',(SELECT jsonb_agg(to_jsonb(r) ORDER BY id) FROM academic_timetable_blocks r))",
+    // Migration 157 replaced delivery/timetable version snapshots with current owner rows.
+    // Fixtures stopped before 157 keep the snapshot evidence; current fixtures compare the
+    // rows that now hold the same offering, group, roster, teacher and timetable facts.
+    let (versioned, current): (bool, bool) = sqlx::query_as(
+        "SELECT to_regclass('academic_delivery_versions') IS NOT NULL,
+                to_regclass('academic_delivery_state') IS NOT NULL",
     )
     .fetch_one(pool)
     .await
-    .unwrap()
+    .unwrap();
+    let query = match (versioned, current) {
+        (true, false) => {
+            "SELECT jsonb_build_object(
+            'rooms',(SELECT jsonb_agg(to_jsonb(r) ORDER BY id) FROM homerooms r),
+            'students',(SELECT jsonb_agg(to_jsonb(r) ORDER BY id) FROM student_academic_years r),
+            'targets',(SELECT jsonb_agg(to_jsonb(r) ORDER BY id) FROM learning_offering_targets r),
+            'deliveries',(SELECT jsonb_agg(to_jsonb(r) ORDER BY id) FROM academic_delivery_versions r),
+            'timetables',(SELECT jsonb_agg(to_jsonb(r) ORDER BY id) FROM academic_timetable_versions r),
+            'blocks',(SELECT jsonb_agg(to_jsonb(r) ORDER BY id) FROM academic_timetable_blocks r))"
+        }
+        (false, true) => {
+            "SELECT jsonb_build_object(
+            'rooms',(SELECT jsonb_agg(to_jsonb(r) ORDER BY id) FROM homerooms r),
+            'students',(SELECT jsonb_agg(to_jsonb(r) ORDER BY id) FROM student_academic_years r),
+            'targets',(SELECT jsonb_agg(to_jsonb(r) ORDER BY id) FROM learning_offering_targets r),
+            'offerings',(SELECT jsonb_agg(to_jsonb(r) ORDER BY id) FROM learning_offerings r),
+            'groups',(SELECT jsonb_agg(to_jsonb(r) ORDER BY id) FROM learning_groups r),
+            'teachers',(SELECT jsonb_agg(to_jsonb(r) ORDER BY id) FROM learning_group_teachers r),
+            'rosters',(SELECT jsonb_agg(to_jsonb(r) ORDER BY id) FROM learning_group_students r),
+            'deliveries',(SELECT jsonb_agg(to_jsonb(r) ORDER BY academic_term_id) FROM academic_delivery_state r),
+            'timetables',(SELECT jsonb_agg(to_jsonb(r) ORDER BY id) FROM academic_timetables r),
+            'blocks',(SELECT jsonb_agg(to_jsonb(r) ORDER BY id) FROM academic_timetable_blocks r))"
+        }
+        shape => panic!("unexpected delivery evidence schema {shape:?}"),
+    };
+    sqlx::query_scalar(query).fetch_one(pool).await.unwrap()
 }
 
 #[tokio::test]

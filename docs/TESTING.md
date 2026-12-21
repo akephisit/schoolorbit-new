@@ -2279,9 +2279,11 @@ source/reset progress, Calendar atomic reminders and 139→140 preservation/refu
 ./scripts/test_backend_school.sh integration_tests::attendance::services::db_tests::attendance_notification -- --test-threads=1
 ./scripts/test_backend_school.sh --package school-calendar -- --test-threads=1
 ./scripts/test_backend_school.sh --integration notification_inbox_first_migration -- --test-threads=1
+./scripts/test_backend_school.sh --package school-notifications --lib -- --test-threads=4
 ```
 
-Owner pure checks include `cargo test -p school-notifications -p school-notifications-http`,
+The `school-notifications` unit target includes database-backed dispatch cancellation fixtures, so
+it runs only in the owned database suite. Owner pure checks include `cargo test -p school-notifications-http`,
 followed by the static architecture and database execution policy tests. Acceptance fixtures assert transactional rollback, immediate
 inbox visibility, stable identity replay, payload/policy conflicts and preserved read timestamps.
 Presentation fixtures assert concurrent at-most-one consumption, no replay after process/network

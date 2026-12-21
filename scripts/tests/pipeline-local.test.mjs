@@ -100,6 +100,8 @@ test('local School verification executes tests and database fixtures rather than
  assert.ok(httpBatch.includes('school-auth-context'),'shared auth request-context unit tests execute');
  for(const owner of ['core','delivery','assessment','timetable','results','lifecycle'])assert.ok(httpBatch.includes('school-academic-'+owner+'-http'),owner);
  assert.ok(httpBatch.includes('school-academic-realtime'),'shared protocol unit owner executes');
+ assert.ok(httpBatch.includes('school-notifications-http'),'notification HTTP unit owner executes directly');
+ assert.ok(!tests.some(args=>args.includes('school-notifications')),'database-backed notification transport units belong exclusively to the owned fixture stage');
  assert.ok(!httpBatch.includes('school-academic-http'),'retired combined owner must never be invoked');
  assert.ok(tests.some(args=>args.includes('school-staff')&&args.includes('api-docs')));
  const clippy=commands.filter(args=>args[0]==='clippy');
@@ -177,6 +179,9 @@ fs.appendFileSync(process.env.DB_COMMAND_LOG,JSON.stringify({args:process.argv.s
  const otherDomains=new Set(['integration_tests::students','integration_tests::staff','integration_tests::calendar','integration_tests::supervision','integration_tests::question_bank']);
  assert.ok(commands.filter(({args})=>otherDomains.has(args[0])).every(({validEncryptionKey,validBlindIndexKey})=>!validEncryptionKey&&!validBlindIndexKey),
   'Admission keys do not leak into other root domain invocations');
+ assert.deepEqual(commands.filter(({args})=>args[0]==='--package'&&args[1]==='school-notifications').map(({args})=>args),
+  [['--package','school-notifications','--lib','--','--test-threads=4']],
+  'notification transport units execute once under PostgreSQL');
  for(const owner of ['school-behavior','school-attendance','school-academic-delivery','school-academic-assessment','school-academic-results','school-academic-lifecycle','school-budget','school-student-care','school-academic-timetable','school-certificates']) {
   assert.ok(commands.some(({args})=>args[0]==='--package'&&args[1]===owner&&args[2]==='--'),`${owner} executes its whole fixture-backed package`);
  }

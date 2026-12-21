@@ -22,7 +22,7 @@ case "${POSTGRES_COMPATIBILITY_SCOPE:-full}" in
         run_nonempty_tests cargo test integration_tests::academic::core::schema_tests::migration_060_subject_group_projections_support_timetable_load --bin backend-school -- --exact --nocapture
         ;;
     course-zero-periods)
-        run_nonempty_tests cargo test --test delivery_versions zero_course_periods_preserve_delivery_and_require_removing_existing_lessons -- --exact --nocapture
+        run_nonempty_tests cargo test --test delivery_versions zero_course_periods_preserve_current_facts_until_explicit_placement_removal -- --exact --nocapture
         ;;
     *)
         echo 'ERROR: unknown PostgreSQL compatibility selection' >&2
