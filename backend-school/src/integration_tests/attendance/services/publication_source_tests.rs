@@ -420,6 +420,7 @@ async fn past_lesson_history_choices_and_finalization_ignore_new_current_monday_
         pool: prepared.pool.clone(),
         actor: prepared.actor.clone(),
         students: actual.students.clone(),
+        lesson_group: None,
     };
     let saved = accepted_historical_lesson(&f, actual.clone()).await;
     let mut fabricated = actual.clone();
