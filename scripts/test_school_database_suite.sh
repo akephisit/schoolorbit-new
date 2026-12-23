@@ -53,7 +53,7 @@ ENCRYPTION_KEY=$(openssl rand -hex 32) ./scripts/test_backend_school.sh integrat
 ./scripts/test_backend_school.sh --package school-file-platform schema_tests -- --test-threads=4
 ./scripts/test_backend_school.sh integration_tests::academic::core::schema_tests::migration_060 -- --test-threads=4
 ./scripts/test_backend_school.sh system::handlers::migration::tests::gradebook_results_status -- --test-threads=4
-./scripts/test_backend_school.sh --integration delivery_versions zero_course_periods_preserve_delivery_and_require_removing_existing_lessons -- --exact
+./scripts/test_backend_school.sh --integration delivery_versions zero_course_periods_preserve_current_facts_until_explicit_placement_removal -- --exact
 ./scripts/test_backend_school.sh --package school-authorization --lib -- --test-threads=4
 ./scripts/test_backend_school.sh --package school-tenancy --lib -- --test-threads=4
 
@@ -61,6 +61,8 @@ ENCRYPTION_KEY=$(openssl rand -hex 32) ./scripts/test_backend_school.sh integrat
 ./scripts/test_backend_school.sh integration_tests::database -- --test-threads=4
 ./scripts/test_backend_school.sh --integration file_storage_namespace -- --test-threads=1
 ./scripts/test_backend_school.sh integration_tests::notification_dispatch -- --test-threads=4
+# Dispatch cancellation unit fixtures in the central transport owner need the owned server.
+./scripts/test_backend_school.sh --package school-notifications --lib -- --test-threads=4
 ./scripts/test_backend_school.sh services::cleaner::phase_tests -- --test-threads=4
 ./scripts/test_backend_school.sh integration_tests::policies -- --test-threads=4
 ./scripts/test_backend_school.sh integration_tests::academic::services -- --test-threads=4

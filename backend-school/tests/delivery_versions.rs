@@ -654,7 +654,10 @@ async fn current_zero_periods(mode: &str) {
         apply_migrations_through(&pool, 85).await.unwrap();
         pool
     };
-    apply_migrations_through(&pool, 157).await.unwrap();
+    // Current timetable services also detach supervision lesson sources (migration 164+).
+    apply_migrations_through(&pool, school_migrations::latest_migration_version())
+        .await
+        .unwrap();
     let (table,block,group,offering,term,year,actor):(Uuid,Uuid,Uuid,Uuid,Uuid,Uuid,Uuid)=sqlx::query_as("SELECT t.id,b.id,g.learning_group_id,g.learning_offering_id,t.academic_term_id,t.academic_year_id,(SELECT id FROM users WHERE user_type='staff' AND status='active' ORDER BY id LIMIT 1) FROM academic_timetables t JOIN academic_terms term ON term.id=t.academic_term_id JOIN academic_timetable_blocks b ON b.timetable_id=t.id JOIN academic_timetable_block_groups g ON g.block_id=b.id WHERE term.status='active' AND (($1='course' AND b.block_kind='COURSE') OR (b.block_kind='ACTIVITY' AND b.scheduling_mode=$1)) ORDER BY b.id,g.id LIMIT 1").bind(mode).fetch_one(&pool).await.unwrap();
     let (student,student_year):(Uuid,Uuid)=sqlx::query_as("SELECT student_id,id FROM student_academic_years WHERE academic_year_id=$1 ORDER BY id LIMIT 1").bind(year).fetch_one(&pool).await.unwrap();
     sqlx::query("INSERT INTO learning_group_students(id,learning_group_id,academic_term_id,academic_year_id,student_academic_year_id,student_id,membership_status,roster_source,joined_at) SELECT uuidv7(),$1,$2,$3,$4,$5,'active','manual','2025-05-01' WHERE NOT EXISTS(SELECT 1 FROM learning_group_students WHERE learning_group_id=$1 AND student_id=$5 AND membership_status='active')").bind(group).bind(term).bind(year).bind(student_year).bind(student).execute(&pool).await.unwrap();

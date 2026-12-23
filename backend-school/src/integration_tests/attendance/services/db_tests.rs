@@ -19,6 +19,9 @@ pub(super) struct Fixture {
     pub(super) pool: PgPool,
     actor: ActorContext,
     pub(super) students: Vec<AttendanceRosterStudent>,
+    // Assigned-only lesson access follows the teacher's learning group (since the
+    // current-board policy), not the session teacher list.
+    pub(super) lesson_group: Option<(Uuid, Uuid)>,
 }
 pub(super) async fn fixture(name: &str) -> Fixture {
     // Ordinary service tests use current provider contracts. Historical migration
@@ -52,13 +55,17 @@ async fn fixture_at(name: &str, version: i64) -> Fixture {
             class_number: Some(2),
         },
     ];
+    let lesson_group = sqlx::query_as("SELECT g.id,g.learning_offering_id FROM learning_groups g JOIN learning_group_teachers t ON t.learning_group_id=g.id WHERE t.teacher_id=$1 AND g.academic_term_id=$2 ORDER BY g.id LIMIT 1")
+        .bind(TEACHER).bind(TERM).fetch_optional(&pool).await.unwrap();
     Fixture {
         pool,
         actor,
         students,
+        lesson_group,
     }
 }
 fn seed(f: &Fixture, kind: AttendanceKind, date: NaiveDate) -> AttendanceSeed {
+    let lesson = f.lesson_group.filter(|_| kind == AttendanceKind::Lesson);
     AttendanceSeed {
         session: seed_session(
             TERM,
@@ -68,13 +75,23 @@ fn seed(f: &Fixture, kind: AttendanceKind, date: NaiveDate) -> AttendanceSeed {
             "เช็คชื่อทดสอบ".into(),
             vec![TEACHER],
             None,
-            None,
-            None,
+            lesson.map(|(group, _)| group),
+            lesson.map(|(_, offering)| offering),
             NaiveTime::MIN,
             NaiveTime::MIN,
         ),
         students: f.students.clone(),
     }
+}
+// Migration-boundary fixtures stop at an old schema, so they cannot call current session
+// services (which read tables added later). Insert the session row the old schema had.
+async fn historical_session(f: &Fixture, seed: AttendanceSeed) -> AttendanceSession {
+    let s = &seed.session;
+    sqlx::query("INSERT INTO attendance_sessions(id,academic_term_id,date,kind,source_key,title,teacher_ids,homeroom_id,learning_group_id,offering_id,special_round_id,start_time,end_time,count_override,roster) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)")
+        .bind(s.id).bind(s.academic_term_id).bind(s.date).bind(s.kind).bind(&s.source_key).bind(&s.title).bind(&s.teacher_ids)
+        .bind(s.homeroom_id).bind(s.learning_group_id).bind(s.offering_id).bind(s.special_round_id).bind(s.start_time).bind(s.end_time)
+        .bind(s.count_override).bind(sqlx::types::Json(&seed.students)).execute(&f.pool).await.unwrap();
+    seed.session
 }
 // Report/history fixtures represent already accepted sources whose old timetable
 // need not exist today. New lesson materialization is exercised with real owner
@@ -149,7 +166,7 @@ async fn attendance_note_migration_preserves_results_and_audits_without_note_tex
     let f = fixture_at("attendance_note_preservation", 105).await;
     let date = NaiveDate::from_ymd_opt(2025, 10, 9).unwrap();
     let source = seed(&f, AttendanceKind::Arrival, date);
-    let saved_session = sessions::ensure(&f.pool, &f.actor, source).await.unwrap();
+    let saved_session = historical_session(&f, source).await;
     legacy_present(&f, &saved_session).await;
     sqlx::query("UPDATE attendance_records SET note='old person note' WHERE session_id=$1")
         .bind(saved_session.id)
@@ -284,7 +301,7 @@ async fn attendance_note_migration_refuses_ambiguous_snapshots_and_can_retry() {
         AttendanceKind::Arrival,
         NaiveDate::from_ymd_opt(2025, 10, 9).unwrap(),
     );
-    let s = sessions::ensure(&f.pool, &f.actor, source).await.unwrap();
+    let s = historical_session(&f, source).await;
     legacy_present(&f, &s).await;
     sqlx::query(
         "UPDATE attendance_records SET note='must survive refused cleanup' WHERE session_id=$1",
@@ -380,7 +397,7 @@ async fn attendance_note_migration_blocks_cleanup_when_audit_preservation_fails(
         AttendanceKind::Arrival,
         NaiveDate::from_ymd_opt(2025, 10, 9).unwrap(),
     );
-    let s = sessions::ensure(&f.pool, &f.actor, source).await.unwrap();
+    let s = historical_session(&f, source).await;
     legacy_present(&f, &s).await;
     sqlx::query(
         "UPDATE attendance_records SET note='retained until reconciliation' WHERE session_id=$1",
@@ -2448,8 +2465,16 @@ async fn attendance_mixed_own_and_assigned_permissions_cannot_expand_student_his
         user_id: another_teacher,
         permissions: vec![codes::ATTENDANCE_UPDATE_ASSIGNED.into()],
     };
+    // Lesson scope follows group assignment: give the other teacher a group that the
+    // fixture teacher does not teach.
+    let (other_group, other_offering): (Uuid, Uuid) = sqlx::query_as("SELECT g.id,g.learning_offering_id FROM learning_groups g WHERE g.academic_term_id=$1 AND NOT EXISTS(SELECT 1 FROM learning_group_teachers t WHERE t.learning_group_id=g.id AND t.teacher_id=$2) ORDER BY g.id LIMIT 1")
+        .bind(TERM).bind(TEACHER).fetch_one(&f.pool).await.unwrap();
+    sqlx::query("INSERT INTO learning_group_teachers(id,learning_group_id,academic_term_id,academic_year_id,teacher_id,role) SELECT uuidv7(),id,academic_term_id,academic_year_id,$2,'primary' FROM learning_groups WHERE id=$1")
+        .bind(other_group).bind(another_teacher).execute(&f.pool).await.unwrap();
     let mut other_seed = seed(&f, AttendanceKind::Lesson, date);
     other_seed.session.teacher_ids = vec![another_teacher];
+    other_seed.session.learning_group_id = Some(other_group);
+    other_seed.session.offering_id = Some(other_offering);
     let other = accepted_historical_lesson(&f, other_seed).await;
     let mut mixed = f.actor.clone();
     mixed.permissions.push(codes::ATTENDANCE_READ_OWN.into());
@@ -3509,7 +3534,12 @@ async fn attendance_first_scan_and_virtual_cancellation_create_no_placeholder_re
             .count(),
         1
     );
-    let lesson_date = NaiveDate::from_ymd_opt(2025, 10, 6).unwrap();
+    // The current board supplies lessons from the migration cutover (today) onward;
+    // earlier dates keep only saved lesson facts. Use the fixture's next Monday.
+    let lesson_date = (0..7)
+        .map(|offset| date + chrono::Duration::days(offset))
+        .find(|day| chrono::Datelike::weekday(day) == chrono::Weekday::Mon)
+        .unwrap();
     let mut cancelled_seed = seeds(&f.pool, TERM, lesson_date)
         .await
         .unwrap()
@@ -4301,7 +4331,7 @@ async fn attendance_status_migration_refuses_unclassified_leave_without_modifyin
         AttendanceKind::Arrival,
         NaiveDate::from_ymd_opt(2025, 10, 9).unwrap(),
     );
-    let saved = sessions::ensure(&f.pool, &f.actor, source).await.unwrap();
+    let saved = historical_session(&f, source).await;
     sqlx::query("INSERT INTO attendance_records(session_id,student_id,student_academic_year_id,result,origin) VALUES($1,$2,$3,'leave','teacher')")
         .bind(saved.id).bind(STUDENT).bind(f.students[0].student_academic_year_id).execute(&f.pool).await.unwrap();
     let failure = apply_migrations_through(&f.pool, 108)
@@ -5115,9 +5145,12 @@ async fn attendance_history_snapshot_allows_parallel_readers_and_first_save_with
     };
     let preview = open(&f.pool, &f.actor, context.clone()).await.unwrap();
     let mut blocker = f.pool.begin().await.unwrap();
-    // Arrival saves do not use the timetable provider. Pause history after it has
-    // read the existing rounds, so a first save can commit between its queries.
-    sqlx::query("LOCK TABLE academic_timetables IN ACCESS EXCLUSIVE MODE")
+    // Arrival saves do not read lesson group memberships. Pause history at that
+    // provider, after it has read the existing rounds, so a first save can commit
+    // between its queries. (The current timetable board is read only when the range
+    // includes today, and arrival saves also read dated teaching grants and reference
+    // special rounds, so none of those can be the pause point.)
+    sqlx::query("LOCK TABLE learning_group_students IN ACCESS EXCLUSIVE MODE")
         .execute(&mut *blocker)
         .await
         .unwrap();

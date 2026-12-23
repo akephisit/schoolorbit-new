@@ -130,6 +130,44 @@ impl Fixture {
             directory,
         }
     }
+    /// Operational runs cross migration 157 only with the release preparation proof,
+    /// which production applies as its own gated cutover step. Fixtures that start
+    /// before 157 first prove the refusal, then apply that cutover step directly.
+    async fn refuse_then_complete_prepared_cutover(
+        &self,
+        admin: &OperationalAdmin,
+        environment: &BTreeMap<String, String>,
+    ) {
+        let refused = self.main_command(&["migrate-tenants"], environment).await;
+        rejected(&refused);
+        let refused: Value = serde_json::from_slice(&refused.stdout).unwrap();
+        assert_eq!(
+            (
+                refused["tenants"].as_u64(),
+                refused["migrated"].as_u64(),
+                refused["failed"].as_u64()
+            ),
+            (Some(2), Some(0), Some(2))
+        );
+        assert_eq!(refused["failures"][0]["version"], 157);
+        assert_eq!(
+            refused["failures"][0]["code"],
+            "ACADEMIC_CURRENT_PREPARATION_REQUIRED"
+        );
+        for tenant in &self.tenants {
+            let committed: i64 =
+                sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations WHERE success")
+                    .fetch_one(&tenant.pool)
+                    .await
+                    .unwrap();
+            assert_eq!(committed, 156, "earlier migrations stay committed");
+            school_test_db::cutover_test_support::apply_migrations_through(&tenant.pool, 157)
+                .await
+                .unwrap();
+        }
+        // A refused migration execution reports no tenant migration status.
+        assert!(admin.statuses.lock().unwrap().is_empty());
+    }
     fn inventory(&self) -> Value {
         json!({"tenants": self.tenants.iter().enumerate().map(|(index,tenant)|json!({"tenant_id":tenant.id,"database_url_env":format!("FILE_STORAGE_BINDING_URL_{index}"),"r2_account_id":"synthetic-account","public_bucket_name":"public-fixture","private_bucket_name":"private-fixture"})).collect::<Vec<_>>()})
     }
@@ -713,6 +751,9 @@ async fn headless_context_works_at_135_then_migrates_complete_inactive_inventory
         );
     }
     assert_eq!(before, fixture.history_snapshot().await);
+    fixture
+        .refuse_then_complete_prepared_cutover(&admin, &environment)
+        .await;
     let migrated = json_success(
         &fixture
             .main_command(&["migrate-tenants"], &environment)
@@ -1069,6 +1110,9 @@ async fn committed_migration_version_survives_later_runtime_verification_failure
     let fixture = Fixture::at_version(135).await;
     let admin = OperationalAdmin::start(&fixture).await;
     let environment = admin.environment();
+    fixture
+        .refuse_then_complete_prepared_cutover(&admin, &environment)
+        .await;
     let mut bad_route = url::Url::parse(&fixture.tenants[0].runtime_url).unwrap();
     bad_route.set_query(None);
     bad_route

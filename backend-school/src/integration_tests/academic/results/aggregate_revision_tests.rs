@@ -200,7 +200,8 @@ async fn lifecycle_closure_preserves_reported_aggregates_and_requires_exact_oper
         .await
         .unwrap();
     }
-    sqlx::query("INSERT INTO academic_exam_rounds(academic_year_id,academic_term_id,name,status) VALUES($1,$2,'E2E-LIFECYCLE-warning','draft')").bind(ctx.academic_year_id).bind(ctx.academic_term_id).execute(&pool).await.unwrap();
+    // Every exam round in the term is unfinished operational work after migration 157 removed round status.
+    sqlx::query("INSERT INTO academic_exam_rounds(academic_year_id,academic_term_id,name) VALUES($1,$2,'E2E-LIFECYCLE-warning')").bind(ctx.academic_year_id).bind(ctx.academic_term_id).execute(&pool).await.unwrap();
     let controls_before:String=sqlx::query_scalar("SELECT md5(jsonb_agg(to_jsonb(control) ORDER BY id)::text) FROM academic_gradebook_phase_controls control WHERE academic_term_id=$1").bind(ctx.academic_term_id).fetch_one(&pool).await.unwrap();
     let workspace =
         lifecycle::get_workspace(&pool, &actor, ctx.academic_year_id, ctx.academic_term_id)
