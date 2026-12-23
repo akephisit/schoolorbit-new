@@ -21,8 +21,11 @@ const contractVerificationInputs = new Set([
   'scripts/tests/generate-api-contracts.test.mjs',
   'scripts/tests/generate-permissions.test.mjs'
 ]);
+// backend-school/src/main.rs declares `integration_tests` only under `#[cfg(test)]`, so
+// that tree never reaches a release artifact. backend-school/tests/static_architecture.rs
+// (integration_test_tree_compiles_only_under_cfg_test) guards the gate in the backend suite.
 const testOnly = (file) =>
-  /^(?:backend|frontend)-(?:school|admin)\/tests\/|^scripts\/tests\/|\/README\.md$/.test(
+  /^(?:backend|frontend)-(?:school|admin)\/tests\/|^backend-school\/src\/integration_tests(?:\/|\.rs$)|^scripts\/tests\/|\/README\.md$/.test(
     file
   );
 // These actions own artifact-producing commands. Workflow wiring, cache lookup and

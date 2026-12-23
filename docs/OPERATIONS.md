@@ -1085,8 +1085,11 @@ The planner distinguishes verification, build and deployment paths. Frontend-onl
 compile a backend; body-only backend edits do not rebuild a frontend. School contract generators
 and their tests select verification only. Committed changes under `contracts/` coordinate both
 School components, and generated runtime files follow their component ownership. Test-only and
-documentation changes do not normally deploy. Manual `scope` can add one component or `full`,
-and cannot omit queued changes.
+documentation changes do not normally deploy. Test-only paths include component `tests/`
+directories and the `cfg(test)`-only `backend-school/src/integration_tests` tree; they select
+verification and are excluded from artifact input hashes. A backend architecture test keeps that
+tree out of release targets. Manual `scope` can add one component or `full`, and cannot omit
+queued changes.
 The plan reports why each component is selected: unaccepted runtime paths, changed artifact inputs,
 an unavailable accepted baseline, or explicit scope. Component-specific deployment files reconcile
 their owners; shared runtime/maintenance/release controls still select all affected components.

@@ -604,3 +604,37 @@ test("accepted artifact provenance rejects forks, other workflows, failed runs a
   state.components["backend-school"].digest = "latest";
   assert.throws(() => validateState(state, run), /OCI digest/);
 });
+
+test("backend-school integration test tree selects verification without deploying or changing artifacts", (t) => {
+  for (const file of [
+    "backend-school/src/integration_tests.rs",
+    "backend-school/src/integration_tests/attendance/services/db_tests.rs",
+  ]) {
+    const selected = classify([file]);
+    assert.deepEqual(selected.deploy, [], file);
+    assert.ok(selected.verify.includes("backend-school"), file);
+    assert.ok(selected.verify.includes("contracts"), file);
+  }
+  // Only the exact tree is test-only; similarly named runtime modules still deploy.
+  for (const file of [
+    "backend-school/src/integration_tests_support.rs",
+    "backend-school/src/services/cleaner.rs",
+    "backend-school/crates/school-attendance/src/integration_tests/mod.rs",
+  ]) {
+    assert.deepEqual(classify([file]).deploy, ["backend-school"], file);
+  }
+
+  const f = fixture(t);
+  const tree = path.join(f.root, "backend-school", "src", "integration_tests");
+  mkdirSync(tree, { recursive: true });
+  writeFileSync(path.join(f.root, "backend-school", "src", "integration_tests.rs"), "mod a;\n");
+  writeFileSync(path.join(tree, "a.rs"), "#[test]\nfn a() {}\n");
+  const head = f.commit();
+  for (const part of components) {
+    assert.equal(inputHash(f.root, head, part), f.state.components[part].inputHash, part);
+  }
+  const plan = makePlan({ ...f, head });
+  assert.deepEqual(plan.deploy, []);
+  assert.deepEqual(plan.build, []);
+  assert.ok(plan.verify.includes("backend-school"));
+});

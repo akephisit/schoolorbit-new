@@ -11288,3 +11288,154 @@ fn notification_inbox_first_has_one_acceptance_owner_and_irreversible_presentati
             < reminders.rfind("tx.commit().await?").unwrap()
     );
 }
+
+// scripts/lib/pipeline-policy.mjs treats src/integration_tests as test-only: edits there select
+// verification but neither deploy nor change the release artifact hash. Keep that true.
+#[test]
+fn integration_test_tree_compiles_only_under_cfg_test() {
+    let root = manifest_dir();
+    let tree_root = root.join("src/integration_tests.rs");
+    // Skip build output, the tree itself and top-level integration test targets without walking them.
+    let skipped = [
+        root.join("target"),
+        root.join("tests"),
+        root.join("src/integration_tests"),
+    ];
+    fn walk(
+        root: &Path,
+        dir: &Path,
+        skipped: &[PathBuf],
+        files: &mut Vec<PathBuf>,
+        links: &mut Vec<String>,
+    ) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if skipped.contains(&path) {
+                continue;
+            }
+            let kind = entry.file_type().unwrap();
+            let relative = path.strip_prefix(root).unwrap();
+            if kind.is_symlink() {
+                // A link could expose the tree under another path; never follow one.
+                links.push(relative.to_string_lossy().into_owned());
+            } else if kind.is_dir() {
+                walk(root, &path, skipped, files, links);
+            } else if path
+                .extension()
+                .is_some_and(|extension| extension == "rs" || extension == "toml")
+                || relative
+                    .components()
+                    .any(|part| part.as_os_str() == ".cargo")
+            {
+                files.push(path);
+            }
+        }
+    }
+    let mut sources = Vec::new();
+    let mut links = Vec::new();
+    walk(&root, &root, &skipped, &mut sources, &mut links);
+    assert!(links.is_empty(), "unexpected symlinks: {links:?}");
+    sources.retain(|path| path != &tree_root);
+    // Cargo also reads configuration from parent directories.
+    let repo_cargo = repo_root().join(".cargo");
+    if repo_cargo.is_dir() {
+        sources.extend(list_files(&repo_cargo, |_| true));
+    }
+
+    let declaration = Regex::new(r"\bmod\s+(?:r#)?integration_tests\b").unwrap();
+    let gated = Regex::new(
+        r"#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(?:r#)?integration_tests\s*;",
+    )
+    .unwrap();
+    // Rust reference forms may span lines and nest macro calls up to the end of the item; a
+    // quoted `path = "..."` also covers `cfg_attr(..., path = "...")` aliases.
+    let rust_reference = Regex::new(
+        r#"(?:#\s*\[\s*path\s*=[^\]]*|include(?:_str|_bytes)?\s*!\s*\([^;]*|\bpath\s*=\s*"[^"]*)integration_tests"#,
+    )
+    .unwrap();
+    let manifest_reference =
+        Regex::new(r#"\b(?:path|build)\s*=\s*["'][^"'\n]*integration_tests"#).unwrap();
+    let test_cfg = Regex::new(r#"--cfg[\s"',=]*test\b|rustc-cfg\s*=\s*test\b"#).unwrap();
+    // Blank TOML `#` comments outside basic and literal strings; TOML has no other comment form.
+    let toml_uncommented = |source: &str| {
+        source
+            .lines()
+            .map(|line| {
+                let mut quote = None;
+                let mut escaped = false;
+                for (index, character) in line.char_indices() {
+                    match quote {
+                        Some('"') if escaped => escaped = false,
+                        Some('"') if character == '\\' => escaped = true,
+                        Some(open) if character == open => quote = None,
+                        Some(_) => {}
+                        None if character == '"' || character == '\'' => quote = Some(character),
+                        None if character == '#' => return &line[..index],
+                        None => {}
+                    }
+                }
+                line
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    // Blank Rust comments so commented-out gates or references neither satisfy nor trip the guard.
+    let uncommented = |source: &str| {
+        let lexical = lexical_mask(source, false);
+        source
+            .char_indices()
+            .map(|(index, character)| {
+                if lexical.comments[index] && character != '\n' {
+                    ' '
+                } else {
+                    character
+                }
+            })
+            .collect::<String>()
+    };
+
+    let main = root.join("src/main.rs");
+    assert!(sources.contains(&main));
+    let mut declared = Vec::new();
+    for path in &sources {
+        let source = read_source(path);
+        let name = relative(path);
+        if path.extension().is_some_and(|extension| extension == "rs") {
+            let structural = lexical_mask(&source, false).structural;
+            if declaration.is_match(&structural) {
+                assert_eq!(
+                    declaration.find_iter(&structural).count(),
+                    gated.find_iter(&structural).count(),
+                    "every integration_tests declaration in {name} must be cfg(test)"
+                );
+                declared.push(name.clone());
+            }
+            let code = uncommented(&source);
+            assert!(
+                !rust_reference.is_match(&code),
+                "{name} references integration_tests"
+            );
+            assert!(!test_cfg.is_match(&code), "{name} enables cfg(test)");
+        } else {
+            let settings = toml_uncommented(&source);
+            assert!(
+                !manifest_reference.is_match(&settings),
+                "{name} references integration_tests"
+            );
+            assert!(!test_cfg.is_match(&settings), "{name} enables cfg(test)");
+        }
+    }
+    assert_eq!(declared, vec!["src/main.rs".to_string()]);
+    for path in [
+        root.join("Dockerfile"),
+        root.join("scripts/build_release.sh"),
+    ] {
+        let source = read_source(&path);
+        assert!(
+            !source.contains("integration_tests") && !test_cfg.is_match(&source),
+            "{} must not build or copy the integration test tree",
+            relative(&path)
+        );
+    }
+}
