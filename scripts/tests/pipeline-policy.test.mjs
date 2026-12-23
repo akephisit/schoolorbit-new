@@ -1,13 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import {
-  mkdtempSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  writeFileSync,
-  rmSync,
-} from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -644,35 +637,4 @@ test("backend-school integration test tree selects verification without deployin
   assert.deepEqual(plan.deploy, []);
   assert.deepEqual(plan.build, []);
   assert.ok(plan.verify.includes("backend-school"));
-});
-
-test("backend-school compiles its integration test tree only under cfg(test)", () => {
-  // The pipeline treats backend-school/src/integration_tests as test-only. Keep that true:
-  // one cfg(test) declaration and no path/include from any other source or manifest.
-  const school = path.join(import.meta.dirname, "..", "..", "backend-school");
-  const outside = [];
-  const walk = (dir) => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name);
-      const relative = path.relative(school, full).split(path.sep).join("/");
-      if (entry.isDirectory()) {
-        if (["target", "tests"].includes(relative) || relative === "src/integration_tests") continue;
-        walk(full);
-      } else if (/\.(?:rs|toml)$/.test(entry.name) && relative !== "src/integration_tests.rs") {
-        outside.push([relative, readFileSync(full, "utf8")]);
-      }
-    }
-  };
-  walk(school);
-  assert.ok(outside.some(([file]) => file === "src/main.rs"));
-  const declarations = outside.filter(([, text]) => /\bmod\s+integration_tests\b/.test(text));
-  assert.deepEqual(declarations.map(([file]) => file), ["src/main.rs"]);
-  assert.match(declarations[0][1], /#\[cfg\(test\)\]\s*\nmod integration_tests;/);
-  for (const [file, text] of outside) {
-    assert.doesNotMatch(
-      text,
-      /(?:#\[path\s*=|include(?:_str|_bytes)?!\s*\(|path\s*=)[^\n]*integration_tests/,
-      file,
-    );
-  }
 });

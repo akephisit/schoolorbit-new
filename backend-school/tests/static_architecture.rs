@@ -11288,3 +11288,93 @@ fn notification_inbox_first_has_one_acceptance_owner_and_irreversible_presentati
             < reminders.rfind("tx.commit().await?").unwrap()
     );
 }
+
+// scripts/lib/pipeline-policy.mjs treats src/integration_tests as test-only: edits there select
+// verification but neither deploy nor change the release artifact hash. Keep that true.
+#[test]
+fn integration_test_tree_compiles_only_under_cfg_test() {
+    let root = manifest_dir();
+    let tree_root = root.join("src/integration_tests.rs");
+    // Skip build output, the tree itself and top-level integration test targets without walking them.
+    let skipped = [
+        root.join("target"),
+        root.join("tests"),
+        root.join("src/integration_tests"),
+    ];
+    fn walk(dir: &Path, skipped: &[PathBuf], files: &mut Vec<PathBuf>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if skipped.contains(&path) {
+                continue;
+            }
+            if path.is_dir() {
+                walk(&path, skipped, files);
+            } else if path
+                .extension()
+                .is_some_and(|extension| extension == "rs" || extension == "toml")
+                || path.components().any(|part| part.as_os_str() == ".cargo")
+            {
+                files.push(path);
+            }
+        }
+    }
+    let mut sources = Vec::new();
+    walk(&root, &skipped, &mut sources);
+    sources.retain(|path| path != &tree_root);
+    // Cargo also reads configuration from parent directories.
+    let repo_cargo = repo_root().join(".cargo");
+    if repo_cargo.is_dir() {
+        sources.extend(list_files(&repo_cargo, |_| true));
+    }
+    let build_inputs = [
+        root.join("Dockerfile"),
+        root.join("scripts/build_release.sh"),
+    ];
+
+    let declaration = Regex::new(r"\bmod\s+integration_tests\b").unwrap();
+    let gated = Regex::new(
+        r"#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+integration_tests\s*;",
+    )
+    .unwrap();
+    // Reference forms may span lines, so match across whitespace up to the closing delimiter.
+    let reference = Regex::new(
+        r#"(?:#\s*\[\s*path\s*=|include(?:_str|_bytes)?\s*!\s*\(|\b(?:path|build)\s*=)[^;\])]*integration_tests"#,
+    )
+    .unwrap();
+    let test_cfg = Regex::new(r#"--cfg[\s"',=]*test\b"#).unwrap();
+
+    let main = root.join("src/main.rs");
+    assert!(sources.contains(&main));
+    let declared: Vec<String> = sources
+        .iter()
+        .filter(|path| declaration.is_match(&read_source(path)))
+        .map(|path| relative(path))
+        .collect();
+    assert_eq!(declared, vec!["src/main.rs".to_string()]);
+    let main_source = read_source(&main);
+    assert_eq!(
+        declaration.find_iter(&main_source).count(),
+        gated.find_iter(&main_source).count(),
+        "every integration_tests declaration must be cfg(test)"
+    );
+    for path in &sources {
+        let source = read_source(path);
+        assert!(
+            !reference.is_match(&source),
+            "{} references integration_tests",
+            relative(path)
+        );
+        assert!(
+            !test_cfg.is_match(&source),
+            "{} enables cfg(test)",
+            relative(path)
+        );
+    }
+    for path in &build_inputs {
+        assert!(
+            !test_cfg.is_match(&read_source(path)),
+            "{} enables cfg(test)",
+            relative(path)
+        );
+    }
+}
