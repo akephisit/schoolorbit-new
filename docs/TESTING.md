@@ -1157,7 +1157,7 @@ PUBLIC_BACKEND_URL=http://127.0.0.1:4173 npx playwright test tests/e2e/certifica
 
 Against the production preview described below, run `admission-final-region-loading.spec.ts` and `admission-exam-room-region-loading.spec.ts` for student-ID import, template downloads, room exports, and print popups that must render a markup-bearing applicant name as text. These use disposable mocked data and do not mutate a tenant.
 
-Exam-room print and admit-card documents are written into a same-origin popup from applicant-controlled names, so `exam-room-print.test.mjs` checks that every interpolated value is HTML-escaped and that `src` has no other raw HTML sink (`{@html}`, `innerHTML`/`outerHTML`, `insertAdjacentHTML` or a `document.write` of anything but those escaped documents). From `frontend-school`:
+Exam-room print and admit-card documents are written into a same-origin popup from applicant-controlled names, so `exam-room-print.test.mjs` checks the escaped output, that every `${…}` in `exam-room-print.ts` is escaped or a composed fragment, and that neither frontend's `src` contains a raw HTML sink (`{@html}`, `innerHTML`/`outerHTML`, `insertAdjacentHTML`, `setHTMLUnsafe`, `createContextualFragment`, `srcdoc` or HTML `DOMParser`). Every `.write(` call site must be one of the listed exact statements: the two escaped print documents and the file-transfer stream writes. The guard is textual, so the e2e print test remains the behavioural check. From `frontend-school`:
 
 ```bash
 node --test tests/static/exam-room-print.test.mjs

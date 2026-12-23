@@ -10,8 +10,9 @@ import {
 } from '../../src/lib/admission/exam-room-print.ts';
 
 // Applicant-controlled values reach these documents from the public admission form.
-const payload = `<img src=x onerror="alert('x')">&`;
-const escaped = '&lt;img src=x onerror=&quot;alert(&#39;x&#39;)&quot;&gt;&amp;';
+const payload = `<img src=x onerror="alert('x')"><script>alert(1)</script>&`;
+const escaped =
+	'&lt;img src=x onerror=&quot;alert(&#39;x&#39;)&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;&amp;';
 
 const group = {
 	examRoomId: 'room-1',
@@ -86,6 +87,7 @@ test('admit cards escape applicant, room, round and date values', () => {
 });
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const repoRoot = path.resolve(projectRoot, '..');
 
 async function sourceFiles(directory) {
 	const files = [];
@@ -97,19 +99,69 @@ async function sourceFiles(directory) {
 	return files;
 }
 
+// Any API that parses a string as HTML. Bracket access and `+=` are matched too.
+const RAW_HTML_SINK =
+	/\{@html|\b(?:inner|outer)HTML\b|insertAdjacentHTML|setHTMLUnsafe|createContextualFragment|\bsrcdoc\b|parseFromString\s*\([^)]*text\/html|\[\s*['"`]write(?:ln)?['"`]\s*\]/;
+// Every `.write(` call site, including aliased or line-split receivers, must be one of these
+// exact statements: the two escaped print documents, or binary file-transfer stream writes.
+const ALLOWED_WRITES = new Map([
+	[
+		'frontend-school/src/routes/(app)/staff/academic/admission/[id]/exam-rooms/+page.svelte',
+		[
+			'w.document.write(examRoomPrintDocument(round?.name, group));',
+			'w.document.write(admitCardsPrintDocument(round?.name, examDate, seatGroups));'
+		]
+	],
+	[
+		'frontend-school/src/lib/tools/file-transfer-storage.ts',
+		[
+			'await this.manifest!.write(record);',
+			'await this.offsets!.write(offset);',
+			'await stream.write(bytes);'
+		]
+	]
+]);
+
 test('raw HTML sinks only receive the escaped exam-room print documents', async () => {
 	const violations = [];
-	for (const file of await sourceFiles(path.join(projectRoot, 'src'))) {
+	const files = [
+		...(await sourceFiles(path.join(repoRoot, 'frontend-school/src'))),
+		...(await sourceFiles(path.join(repoRoot, 'frontend-admin/src')))
+	];
+	for (const file of files) {
 		const source = await readFile(file, 'utf8');
-		const relative = path.relative(projectRoot, file);
-		if (/\{@html|\.(?:inner|outer)HTML\s*=|insertAdjacentHTML\s*\(/.test(source)) {
-			violations.push(`${relative}: raw HTML assignment`);
-		}
-		for (const match of source.matchAll(/document\.write(?:ln)?\s*\(([^)]*)/g)) {
-			if (!/^\s*(?:examRoomPrintDocument|admitCardsPrintDocument)\(/.test(match[1])) {
-				violations.push(`${relative}: document.write(${match[1].slice(0, 40)}`);
+		const relative = path.relative(repoRoot, file).split(path.sep).join('/');
+		if (RAW_HTML_SINK.test(source)) violations.push(`${relative}: raw HTML sink`);
+		const allowed = ALLOWED_WRITES.get(relative) ?? [];
+		const lines = source.split('\n');
+		for (const match of source.matchAll(/\.\s*write(?:ln)?\s*\(/g)) {
+			const line = source.slice(0, match.index).split('\n').length - 1;
+			// A receiver split across lines puts `.write(` at the start of the next line.
+			const statement = lines.slice(Math.max(0, line - 1), line + 1).map((text) => text.trim());
+			if (!allowed.includes(statement[statement.length - 1])) {
+				violations.push(`${relative}:${line + 1}: ${statement.join(' ')}`);
 			}
 		}
 	}
 	assert.deepEqual(violations, []);
+});
+
+test('every value interpolated into the print documents is escaped', async () => {
+	const source = await readFile(
+		path.join(projectRoot, 'src/lib/admission/exam-room-print.ts'),
+		'utf8'
+	);
+	// Composed fragments are built from escaped values; the seat count is a number.
+	const composed = new Set([
+		'rows',
+		'cards',
+		'building',
+		'PRINT_ON_LOAD',
+		'group.seats.length',
+		"'script'"
+	]);
+	const unescaped = [...source.matchAll(/\$\{([^}]*)\}/g)]
+		.map((match) => match[1].trim())
+		.filter((value) => !value.startsWith('escapeHtml(') && !composed.has(value));
+	assert.deepEqual(unescaped, []);
 });
