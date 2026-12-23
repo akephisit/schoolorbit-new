@@ -1,6 +1,10 @@
 <script lang="ts">
 	import { admissionWorkflowBackHref } from '#lib/navigation/admission.js';
 	import { downloadXlsxWorkbook } from '#lib/utils/spreadsheet.js';
+	import {
+		admitCardsPrintDocument,
+		examRoomPrintDocument
+	} from '#lib/admission/exam-room-print.js';
 	import { untrack } from 'svelte';
 	import type { PageProps } from './$types';
 	import {
@@ -448,38 +452,7 @@
 	function printRoom(group: ExamRoomGroup) {
 		const w = window.open('', '_blank');
 		if (!w) return;
-		const rows = group.seats
-			.map(
-				(s) => `<tr>
-				<td>${s.examId ?? s.applicationNumber ?? ''}</td>
-				<td style="text-align:center">${s.seatNumber}</td>
-				<td>${s.fullName}</td>
-				<td>${s.nationalId ?? ''}</td>
-				<td>${s.trackName ?? ''}</td>
-			</tr>`
-			)
-			.join('');
-		w.document.write(`<!DOCTYPE html><html><head>
-			<meta charset="utf-8">
-			<title>รายชื่อ ${group.roomName}</title>
-			<style>
-				body{font-family:'Sarabun',sans-serif;font-size:14px;padding:20px}
-				h2{margin-bottom:4px}h3{margin-bottom:16px;font-weight:normal}
-				table{border-collapse:collapse;width:100%}
-				th,td{border:1px solid #ccc;padding:6px 10px}
-				th{background:#f5f5f5;font-weight:600}
-				@media print{body{padding:0}}
-			</style>
-		</head><body>
-			<h2>${round?.name ?? ''}</h2>
-			<h3>ห้องสอบ: <strong>${group.roomName}</strong>${group.buildingName ? ' (' + group.buildingName + ')' : ''} — ความจุ ${group.capacity} ที่นั่ง</h3>
-			<table>
-				<thead><tr><th>เลขประจำตัวสอบ</th><th>ที่นั่ง</th><th>ชื่อ-นามสกุล</th><th>เลขบัตรประชาชน</th><th>สาย</th></tr></thead>
-				<tbody>${rows}</tbody>
-			</table>
-			<p style="margin-top:12px;color:#666">รวม ${group.seats.length} คน</p>
-			<script>window.onload=function(){window.print()}</${'script'}>
-		</body></html>`);
+		w.document.write(examRoomPrintDocument(round?.name, group));
 		w.document.close();
 	}
 
@@ -510,30 +483,7 @@
 					day: 'numeric'
 				})
 			: '-';
-		const cards = seatGroups
-			.flatMap((g) =>
-				g.seats.map(
-					(s) => `
-			<div style="border:2px solid #333;padding:16px;margin:8px;width:280px;display:inline-block;vertical-align:top;font-size:13px;font-family:'Sarabun',sans-serif">
-				<div style="font-weight:bold;font-size:15px;margin-bottom:10px">${round?.name ?? ''}</div>
-				<table style="width:100%;font-size:13px">
-					<tr><td style="color:#555;padding:2px 0">ชื่อ-นามสกุล</td><td style="font-weight:600">${s.fullName}</td></tr>
-					<tr><td style="color:#555;padding:2px 0">เลขประจำตัวสอบ</td><td style="font-weight:700;color:#1d4ed8;font-size:15px">${s.examId ?? s.applicationNumber ?? ''}</td></tr>
-					<tr><td style="color:#555;padding:2px 0">สายการเรียน</td><td style="font-weight:600">${s.trackName ?? '-'}</td></tr>
-					<tr><td style="color:#555;padding:2px 0">ห้องสอบ</td><td style="font-weight:600">${g.roomName}</td></tr>
-					<tr><td style="color:#555;padding:2px 0">เลขที่นั่ง</td><td style="font-weight:600">${s.seatNumber}</td></tr>
-					<tr><td style="color:#555;padding:2px 0">วันสอบ</td><td>${examDate}</td></tr>
-				</table>
-			</div>`
-				)
-			)
-			.join('');
-		w.document.write(`<!DOCTYPE html><html><head>
-			<meta charset="utf-8"><title>บัตรสอบ</title>
-			<style>body{padding:16px}@media print{@page{margin:8mm}}</style>
-		</head><body>${cards}
-			<script>window.onload=function(){window.print()}</${'script'}>
-		</body></html>`);
+		w.document.write(admitCardsPrintDocument(round?.name, examDate, seatGroups));
 		w.document.close();
 	}
 

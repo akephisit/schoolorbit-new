@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict';
+import { readdir, readFile } from 'node:fs/promises';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import {
+	admitCardsPrintDocument,
+	escapeHtml,
+	examRoomPrintDocument
+} from '../../src/lib/admission/exam-room-print.ts';
+
+// Applicant-controlled values reach these documents from the public admission form.
+const payload = `<img src=x onerror="alert('x')">&`;
+const escaped = '&lt;img src=x onerror=&quot;alert(&#39;x&#39;)&quot;&gt;&amp;';
+
+const group = {
+	examRoomId: 'room-1',
+	roomName: `ห้อง ${payload}`,
+	buildingName: `อาคาร ${payload}`,
+	capacity: 30,
+	seats: [
+		{
+			seatNumber: 1,
+			examId: `E-${payload}`,
+			applicationId: 'app-1',
+			applicationNumber: 'A-1',
+			fullName: `ด.ช.${payload}`,
+			nationalId: `ID-${payload}`,
+			trackName: `สาย ${payload}`
+		},
+		{
+			seatNumber: 2,
+			applicationId: 'app-2',
+			applicationNumber: 'A-2',
+			fullName: 'ด.ญ.ทดสอบ',
+			nationalId: 'ID-2'
+		}
+	]
+};
+
+function scriptCount(html) {
+	return html.match(/<script/g)?.length ?? 0;
+}
+
+test('escapeHtml neutralizes every HTML metacharacter and missing values', () => {
+	assert.equal(escapeHtml(payload), escaped);
+	assert.equal(escapeHtml(undefined), '');
+	assert.equal(escapeHtml(null), '');
+	assert.equal(escapeHtml(12), '12');
+});
+
+test('room print document escapes applicant, room and round values', () => {
+	const html = examRoomPrintDocument(`รอบ ${payload}`, group);
+	assert.doesNotMatch(html, /<img/);
+	assert.equal(scriptCount(html), 1, 'only the fixed print script remains executable');
+	for (const value of [
+		`<h2>รอบ ${escaped}</h2>`,
+		`<title>รายชื่อ ห้อง ${escaped}</title>`,
+		`<strong>ห้อง ${escaped}</strong> (อาคาร ${escaped})`,
+		`<td>E-${escaped}</td>`,
+		`<td>ด.ช.${escaped}</td>`,
+		`<td>ID-${escaped}</td>`,
+		`<td>สาย ${escaped}</td>`,
+		'<td>A-2</td>',
+		'รวม 2 คน'
+	]) {
+		assert.ok(html.includes(value), value);
+	}
+});
+
+test('admit cards escape applicant, room, round and date values', () => {
+	const html = admitCardsPrintDocument(`รอบ ${payload}`, `วัน ${payload}`, [group]);
+	assert.doesNotMatch(html, /<img/);
+	assert.equal(scriptCount(html), 1, 'only the fixed print script remains executable');
+	for (const value of [
+		`margin-bottom:10px">รอบ ${escaped}</div>`,
+		`font-weight:600">ด.ช.${escaped}</td>`,
+		`font-size:15px">E-${escaped}</td>`,
+		`font-weight:600">สาย ${escaped}</td>`,
+		`font-weight:600">ห้อง ${escaped}</td>`,
+		`<td>วัน ${escaped}</td>`,
+		'font-weight:600">-</td>'
+	]) {
+		assert.ok(html.includes(value), value);
+	}
+});
+
+const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+
+async function sourceFiles(directory) {
+	const files = [];
+	for (const entry of await readdir(directory, { withFileTypes: true })) {
+		const full = path.join(directory, entry.name);
+		if (entry.isDirectory()) files.push(...(await sourceFiles(full)));
+		else if (/\.(?:svelte|ts|js)$/.test(entry.name)) files.push(full);
+	}
+	return files;
+}
+
+test('raw HTML sinks only receive the escaped exam-room print documents', async () => {
+	const violations = [];
+	for (const file of await sourceFiles(path.join(projectRoot, 'src'))) {
+		const source = await readFile(file, 'utf8');
+		const relative = path.relative(projectRoot, file);
+		if (/\{@html|\.(?:inner|outer)HTML\s*=|insertAdjacentHTML\s*\(/.test(source)) {
+			violations.push(`${relative}: raw HTML assignment`);
+		}
+		for (const match of source.matchAll(/document\.write(?:ln)?\s*\(([^)]*)/g)) {
+			if (!/^\s*(?:examRoomPrintDocument|admitCardsPrintDocument)\(/.test(match[1])) {
+				violations.push(`${relative}: document.write(${match[1].slice(0, 40)}`);
+			}
+		}
+	}
+	assert.deepEqual(violations, []);
+});
