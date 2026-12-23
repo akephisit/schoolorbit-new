@@ -11343,22 +11343,46 @@ fn integration_test_tree_compiles_only_under_cfg_test() {
         sources.extend(list_files(&repo_cargo, |_| true));
     }
 
-    let declaration = Regex::new(r"\bmod\s+integration_tests\b").unwrap();
+    let declaration = Regex::new(r"\bmod\s+(?:r#)?integration_tests\b").unwrap();
     let gated = Regex::new(
-        r"#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+integration_tests\s*;",
+        r"#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(?:r#)?integration_tests\s*;",
     )
     .unwrap();
-    // Rust reference forms may span lines and nest macro calls up to the end of the item.
+    // Rust reference forms may span lines and nest macro calls up to the end of the item; a
+    // quoted `path = "..."` also covers `cfg_attr(..., path = "...")` aliases.
     let rust_reference = Regex::new(
-        r"(?:#\s*\[\s*path\s*=[^\]]*|include(?:_str|_bytes)?\s*!\s*\([^;]*)integration_tests",
+        r#"(?:#\s*\[\s*path\s*=[^\]]*|include(?:_str|_bytes)?\s*!\s*\([^;]*|\bpath\s*=\s*"[^"]*)integration_tests"#,
     )
     .unwrap();
     let manifest_reference =
         Regex::new(r#"\b(?:path|build)\s*=\s*["'][^"'\n]*integration_tests"#).unwrap();
     let test_cfg = Regex::new(r#"--cfg[\s"',=]*test\b|rustc-cfg\s*=\s*test\b"#).unwrap();
-    // Blank comments so commented-out gates or references neither satisfy nor trip the guard.
-    let uncommented = |source: &str, hash_comments: bool| {
-        let lexical = lexical_mask(source, hash_comments);
+    // Blank TOML `#` comments outside basic and literal strings; TOML has no other comment form.
+    let toml_uncommented = |source: &str| {
+        source
+            .lines()
+            .map(|line| {
+                let mut quote = None;
+                let mut escaped = false;
+                for (index, character) in line.char_indices() {
+                    match quote {
+                        Some('"') if escaped => escaped = false,
+                        Some('"') if character == '\\' => escaped = true,
+                        Some(open) if character == open => quote = None,
+                        Some(_) => {}
+                        None if character == '"' || character == '\'' => quote = Some(character),
+                        None if character == '#' => return &line[..index],
+                        None => {}
+                    }
+                }
+                line
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    // Blank Rust comments so commented-out gates or references neither satisfy nor trip the guard.
+    let uncommented = |source: &str| {
+        let lexical = lexical_mask(source, false);
         source
             .char_indices()
             .map(|(index, character)| {
@@ -11387,14 +11411,14 @@ fn integration_test_tree_compiles_only_under_cfg_test() {
                 );
                 declared.push(name.clone());
             }
-            let code = uncommented(&source, false);
+            let code = uncommented(&source);
             assert!(
                 !rust_reference.is_match(&code),
                 "{name} references integration_tests"
             );
             assert!(!test_cfg.is_match(&code), "{name} enables cfg(test)");
         } else {
-            let settings = uncommented(&source, true);
+            let settings = toml_uncommented(&source);
             assert!(
                 !manifest_reference.is_match(&settings),
                 "{name} references integration_tests"
