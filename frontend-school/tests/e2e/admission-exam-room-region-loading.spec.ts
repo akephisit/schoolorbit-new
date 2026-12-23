@@ -52,7 +52,7 @@ async function reply(route: Route, data: unknown, status = 200) {
 	});
 }
 
-async function mock(page: Page, manager = true, validContext = false) {
+async function mock(page: Page, manager = true, validContext = false, seatName = 'เด็กชาย ทดสอบ') {
 	const reads: string[] = [];
 	const writes: string[] = [];
 	let holdRooms = false;
@@ -171,7 +171,7 @@ async function mock(page: Page, manager = true, validContext = false) {
 							{
 								applicationId: id(10),
 								applicationNumber: '6906060300001',
-								fullName: 'เด็กชาย ทดสอบ',
+								fullName: seatName,
 								nationalId: '1111111111111',
 								trackName: 'สาย A',
 								seatNumber: 1,
@@ -505,5 +505,30 @@ test('room and combined XLSX downloads keep sheet names, headers and numeric sea
 		expect(sheet.getCell('A2').font.size).toBe(12);
 	}
 	expect(errors).toEqual([]);
+	expect(state.writes).toEqual([]);
+});
+
+test('printed room lists and admit cards render applicant names as text', async ({ page }) => {
+	// Applicant names come from the public admission form and reach a same-origin popup.
+	const marker = '__examRoomPrintInjected';
+	const seatName = `<img src=x onerror="window.${marker}=1">เด็กชาย ทดสอบ`;
+	await page.context().addInitScript(() => {
+		window.print = () => {};
+	});
+	const state = await mock(page, true, false, seatName);
+	await page.goto(`/staff/academic/admission/${roundId}/exam-rooms`);
+	await page.getByRole('button', { name: 'ผลจัดที่นั่ง' }).click();
+	await expect(page.getByText(seatName, { exact: true })).toBeVisible();
+	for (const name of ['พิมพ์รายชื่อ', 'พิมพ์บัตรสอบ']) {
+		const popupPromise = page.waitForEvent('popup');
+		await page.getByRole('button', { name, exact: true }).click();
+		const popup = await popupPromise;
+		await popup.waitForLoadState();
+		await expect(popup.getByText(seatName, { exact: true })).toBeVisible();
+		await expect(popup.locator('img')).toHaveCount(0);
+		expect(await popup.evaluate((key) => key in window, marker)).toBe(false);
+		await popup.close();
+	}
+	expect(await page.evaluate((key) => key in window, marker)).toBe(false);
 	expect(state.writes).toEqual([]);
 });
