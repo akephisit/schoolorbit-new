@@ -11301,80 +11301,117 @@ fn integration_test_tree_compiles_only_under_cfg_test() {
         root.join("tests"),
         root.join("src/integration_tests"),
     ];
-    fn walk(dir: &Path, skipped: &[PathBuf], files: &mut Vec<PathBuf>) {
+    fn walk(
+        root: &Path,
+        dir: &Path,
+        skipped: &[PathBuf],
+        files: &mut Vec<PathBuf>,
+        links: &mut Vec<String>,
+    ) {
         for entry in fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
+            let entry = entry.unwrap();
+            let path = entry.path();
             if skipped.contains(&path) {
                 continue;
             }
-            if path.is_dir() {
-                walk(&path, skipped, files);
+            let kind = entry.file_type().unwrap();
+            let relative = path.strip_prefix(root).unwrap();
+            if kind.is_symlink() {
+                // A link could expose the tree under another path; never follow one.
+                links.push(relative.to_string_lossy().into_owned());
+            } else if kind.is_dir() {
+                walk(root, &path, skipped, files, links);
             } else if path
                 .extension()
                 .is_some_and(|extension| extension == "rs" || extension == "toml")
-                || path.components().any(|part| part.as_os_str() == ".cargo")
+                || relative
+                    .components()
+                    .any(|part| part.as_os_str() == ".cargo")
             {
                 files.push(path);
             }
         }
     }
     let mut sources = Vec::new();
-    walk(&root, &skipped, &mut sources);
+    let mut links = Vec::new();
+    walk(&root, &root, &skipped, &mut sources, &mut links);
+    assert!(links.is_empty(), "unexpected symlinks: {links:?}");
     sources.retain(|path| path != &tree_root);
     // Cargo also reads configuration from parent directories.
     let repo_cargo = repo_root().join(".cargo");
     if repo_cargo.is_dir() {
         sources.extend(list_files(&repo_cargo, |_| true));
     }
-    let build_inputs = [
-        root.join("Dockerfile"),
-        root.join("scripts/build_release.sh"),
-    ];
 
     let declaration = Regex::new(r"\bmod\s+integration_tests\b").unwrap();
     let gated = Regex::new(
         r"#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+integration_tests\s*;",
     )
     .unwrap();
-    // Reference forms may span lines, so match across whitespace up to the closing delimiter.
-    let reference = Regex::new(
-        r#"(?:#\s*\[\s*path\s*=|include(?:_str|_bytes)?\s*!\s*\(|\b(?:path|build)\s*=)[^;\])]*integration_tests"#,
+    // Rust reference forms may span lines and nest macro calls up to the end of the item.
+    let rust_reference = Regex::new(
+        r"(?:#\s*\[\s*path\s*=[^\]]*|include(?:_str|_bytes)?\s*!\s*\([^;]*)integration_tests",
     )
     .unwrap();
-    let test_cfg = Regex::new(r#"--cfg[\s"',=]*test\b"#).unwrap();
+    let manifest_reference =
+        Regex::new(r#"\b(?:path|build)\s*=\s*["'][^"'\n]*integration_tests"#).unwrap();
+    let test_cfg = Regex::new(r#"--cfg[\s"',=]*test\b|rustc-cfg\s*=\s*test\b"#).unwrap();
+    // Blank comments so commented-out gates or references neither satisfy nor trip the guard.
+    let uncommented = |source: &str, hash_comments: bool| {
+        let lexical = lexical_mask(source, hash_comments);
+        source
+            .char_indices()
+            .map(|(index, character)| {
+                if lexical.comments[index] && character != '\n' {
+                    ' '
+                } else {
+                    character
+                }
+            })
+            .collect::<String>()
+    };
 
     let main = root.join("src/main.rs");
     assert!(sources.contains(&main));
-    let declared: Vec<String> = sources
-        .iter()
-        .filter(|path| declaration.is_match(&read_source(path)))
-        .map(|path| relative(path))
-        .collect();
-    assert_eq!(declared, vec!["src/main.rs".to_string()]);
-    let main_source = read_source(&main);
-    assert_eq!(
-        declaration.find_iter(&main_source).count(),
-        gated.find_iter(&main_source).count(),
-        "every integration_tests declaration must be cfg(test)"
-    );
+    let mut declared = Vec::new();
     for path in &sources {
         let source = read_source(path);
-        assert!(
-            !reference.is_match(&source),
-            "{} references integration_tests",
-            relative(path)
-        );
-        assert!(
-            !test_cfg.is_match(&source),
-            "{} enables cfg(test)",
-            relative(path)
-        );
+        let name = relative(path);
+        if path.extension().is_some_and(|extension| extension == "rs") {
+            let structural = lexical_mask(&source, false).structural;
+            if declaration.is_match(&structural) {
+                assert_eq!(
+                    declaration.find_iter(&structural).count(),
+                    gated.find_iter(&structural).count(),
+                    "every integration_tests declaration in {name} must be cfg(test)"
+                );
+                declared.push(name.clone());
+            }
+            let code = uncommented(&source, false);
+            assert!(
+                !rust_reference.is_match(&code),
+                "{name} references integration_tests"
+            );
+            assert!(!test_cfg.is_match(&code), "{name} enables cfg(test)");
+        } else {
+            let settings = uncommented(&source, true);
+            assert!(
+                !manifest_reference.is_match(&settings),
+                "{name} references integration_tests"
+            );
+            assert!(!test_cfg.is_match(&settings), "{name} enables cfg(test)");
+        }
     }
-    for path in &build_inputs {
+    assert_eq!(declared, vec!["src/main.rs".to_string()]);
+    for path in [
+        root.join("Dockerfile"),
+        root.join("scripts/build_release.sh"),
+    ] {
+        let source = read_source(&path);
         assert!(
-            !test_cfg.is_match(&read_source(path)),
-            "{} enables cfg(test)",
-            relative(path)
+            !source.contains("integration_tests") && !test_cfg.is_match(&source),
+            "{} must not build or copy the integration test tree",
+            relative(&path)
         );
     }
 }
