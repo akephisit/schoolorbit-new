@@ -88,7 +88,7 @@ test -f "$maintenance_proxy_template" || {
 runtime_env_value() {
     local key=$1
     case "$key" in
-        SESSION_HMAC_KEY | \
+        SESSION_HMAC_KEY | DEPLOY_KEY | \
             BASE_DOMAIN | TRUSTED_PROXY_CIDRS | SCHOOL_ALLOWED_DEV_ORIGINS | \
             R2_ACCOUNT_ID | R2_ACCESS_KEY_ID | R2_SECRET_ACCESS_KEY | \
             R2_PUBLIC_BUCKET_NAME | R2_PRIVATE_BUCKET_NAME) ;;
@@ -141,6 +141,14 @@ if ! school_allowed_dev_origins="$(runtime_env_value SCHOOL_ALLOWED_DEV_ORIGINS)
     echo "Required backend-school runtime value is unavailable: SCHOOL_ALLOWED_DEV_ORIGINS"
     exit 1
 fi
+# Route synchronization runs after maintenance starts; refuse an unusable key before it.
+if ! deploy_key="$(runtime_env_value DEPLOY_KEY)" || [ "${#deploy_key}" -lt 16 ] ||
+    [[ ${deploy_key,,} =~ (change.?me|replace.?me|placeholder|test-only|dummy|your-secret) ]]; then
+    unset deploy_key
+    echo "Backend-school runtime value is missing, too short or a placeholder: DEPLOY_KEY"
+    exit 1
+fi
+unset deploy_key
 
 image_pull_started="$(schoolorbit_timer_now)"
 podman pull "$backend_school_image_reference"

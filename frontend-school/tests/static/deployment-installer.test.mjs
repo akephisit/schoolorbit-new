@@ -148,6 +148,25 @@ test('production compose never supplies a fallback value for a secret', async ()
 	const vps = await readRepo('scripts/lib/schoolorbit-installer/vps.sh');
 	assert.match(config, /SO_REQUIRED_SECRETS[\s\S]*DEPLOY_KEY/);
 	assert.match(vps, /_dotenv_line DEPLOY_KEY/);
+
+	// Route sync runs inside maintenance, so the backend release refuses an unusable key first.
+	const deploy = await readRepo('scripts/lib/pipeline-remote/school-deploy-backend.sh');
+	const keyCheck = deploy.indexOf('deploy_key="$(runtime_env_value DEPLOY_KEY)"');
+	assert.ok(keyCheck > 0, 'backend release validates DEPLOY_KEY');
+	assert.ok(keyCheck < deploy.indexOf('\nif ! enter_maintenance ||'));
+	assert.ok(keyCheck < deploy.indexOf('\nenter_maintenance\n'));
+	const guard = deploy.slice(keyCheck, deploy.indexOf('\nfi\n', keyCheck));
+	assert.match(guard, /\$\{#deploy_key\}" -lt 16/);
+	assert.match(guard, /change\.\?me\|replace\.\?me\|placeholder\|test-only/);
+	assert.doesNotMatch(guard, /echo[^\n]*\$deploy_key/);
+	for (const file of [
+		'compose.local.yml',
+		'.env.example',
+		'backend-school/.env.example',
+		'frontend-school/.env.example'
+	]) {
+		assert.doesNotMatch(await readRepo(file), /DEPLOY_KEY[=:][^\n]*change-me/, file);
+	}
 });
 
 test('school session runtime is independent of Admin opaque sessions', async () => {

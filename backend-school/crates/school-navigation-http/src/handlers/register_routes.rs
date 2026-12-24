@@ -71,11 +71,27 @@ enum DeployKeyCheck {
     Unconfigured,
 }
 
-/// Fail closed when the server key is unset or too short, so an empty or short
+/// Example-file and fixture wording the installer also rejects (`config.sh`).
+fn is_placeholder(key: &str) -> bool {
+    let key = key.to_ascii_lowercase();
+    let compact: String = key.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    [
+        "changeme",
+        "replaceme",
+        "placeholder",
+        "dummy",
+        "yoursecret",
+    ]
+    .iter()
+    .any(|marker| compact.contains(marker))
+        || key.contains("test-only")
+}
+
+/// Fail closed when the server key is unset, too short or a published placeholder, so an empty or short
 /// configuration can never be matched by an empty or guessed header. Comparison is
 /// constant-time.
 fn verify_deploy_key(provided: Option<&str>, expected: &str) -> DeployKeyCheck {
-    if expected.trim().len() < MIN_DEPLOY_KEY_LEN {
+    if expected.trim().len() < MIN_DEPLOY_KEY_LEN || is_placeholder(expected) {
         return DeployKeyCheck::Unconfigured;
     }
     match provided {
@@ -94,7 +110,19 @@ mod tests {
 
     #[test]
     fn unset_empty_or_short_server_key_never_accepts_a_request() {
-        for expected in ["", "   ", "short-key", "0123456789abcde"] {
+        for expected in [
+            "",
+            "   ",
+            "short-key",
+            "0123456789abcde",
+            "local-dev-key-change-me",
+            "local-dev-key-change-me-in-production",
+            "Replace_Me_With_A_Real_Deploy_Key",
+            "deploy-placeholder-value",
+            "test-only-deploy-key",
+            "dummy-deploy-key-value",
+            "your-secret-deploy-key",
+        ] {
             for provided in [None, Some(""), Some(expected), Some(KEY)] {
                 assert_eq!(
                     verify_deploy_key(provided, expected),
