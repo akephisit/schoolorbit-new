@@ -131,6 +131,25 @@ test('single School process receives bounded directory and Calendar/Auth admissi
 	}
 });
 
+test('production compose never supplies a fallback value for a secret', async () => {
+	// A fallback is public text: an unset production secret must stay empty so the service
+	// fails closed instead of accepting a value anyone can read in the repository.
+	const compose = await readRepo('podman-compose.yml');
+	const fallbacks = [
+		...compose.matchAll(
+			/^\s*([A-Z0-9_]*(?:SECRET|KEY|TOKEN|PASSWORD)[A-Z0-9_]*):\s*\$\{\1:?-([^}]*)\}/gm
+		)
+	]
+		.filter(([, , fallback]) => fallback !== '')
+		.map(([, name]) => name);
+	assert.deepEqual(fallbacks, []);
+	assert.match(compose, /^\s*DEPLOY_KEY:\s*\$\{DEPLOY_KEY\}\s*$/m);
+	const config = await readRepo('scripts/lib/schoolorbit-installer/config.sh');
+	const vps = await readRepo('scripts/lib/schoolorbit-installer/vps.sh');
+	assert.match(config, /SO_REQUIRED_SECRETS[\s\S]*DEPLOY_KEY/);
+	assert.match(vps, /_dotenv_line DEPLOY_KEY/);
+});
+
 test('school session runtime is independent of Admin opaque sessions', async () => {
 	for (const file of ['compose.local.yml', 'podman-compose.yml']) {
 		const compose = await readRepo(file);

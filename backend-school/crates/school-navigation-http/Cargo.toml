@@ -18,6 +18,7 @@ school-auth-context = { workspace = true }
 school-http = { workspace = true }
 school-navigation = { workspace = true }
 serde = { workspace = true }
+subtle = { workspace = true }
 tracing = { workspace = true }
 utoipa = { workspace = true, optional = true }
 uuid = { workspace = true }

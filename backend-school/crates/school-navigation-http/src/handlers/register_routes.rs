@@ -6,6 +6,8 @@ use school_navigation::models::RouteRegistration;
 use school_navigation::models::RouteRegistrationResponse;
 use school_navigation::services::route_registration_service;
 
+use subtle::ConstantTimeEq;
+
 use axum::{
     extract::State,
     http::{HeaderMap, StatusCode},
@@ -19,17 +21,21 @@ pub async fn register_routes(
     headers: HeaderMap,
     JsonResponse(data): JsonResponse<RouteRegistration>,
 ) -> Result<impl IntoResponse, AppError> {
-    // Validate deploy key
     let deploy_key = headers.get("X-Deploy-Key").and_then(|h| h.to_str().ok());
+    let expected_key = std::env::var("DEPLOY_KEY").unwrap_or_default();
 
-    let expected_key = std::env::var("DEPLOY_KEY").map_err(|_| {
-        tracing::error!("DEPLOY_KEY environment variable not set");
-        AppError::InternalServerError("Server configuration error".to_string())
-    })?;
-
-    if deploy_key != Some(expected_key.as_str()) {
-        tracing::warn!("Invalid deploy key provided");
-        return Err(AppError::AuthError("Invalid deploy key".to_string()));
+    match verify_deploy_key(deploy_key, &expected_key) {
+        DeployKeyCheck::Accepted => {}
+        DeployKeyCheck::Unconfigured => {
+            tracing::error!("DEPLOY_KEY is missing or shorter than the required minimum");
+            return Err(AppError::InternalServerError(
+                "Server configuration error".to_string(),
+            ));
+        }
+        DeployKeyCheck::Rejected => {
+            tracing::warn!("Invalid deploy key provided");
+            return Err(AppError::AuthError("Invalid deploy key".to_string()));
+        }
     }
 
     let subdomain = extract_subdomain_from_request(&headers).map_err(|_| {
@@ -53,4 +59,68 @@ pub async fn register_routes(
             ),
         }),
     ))
+}
+
+/// Same minimum the installer enforces for deployment secrets.
+const MIN_DEPLOY_KEY_LEN: usize = 16;
+
+#[derive(Debug, PartialEq, Eq)]
+enum DeployKeyCheck {
+    Accepted,
+    Rejected,
+    Unconfigured,
+}
+
+/// Fail closed when the server key is unset or too short, so an empty or short
+/// configuration can never be matched by an empty or guessed header. Comparison is
+/// constant-time.
+fn verify_deploy_key(provided: Option<&str>, expected: &str) -> DeployKeyCheck {
+    if expected.trim().len() < MIN_DEPLOY_KEY_LEN {
+        return DeployKeyCheck::Unconfigured;
+    }
+    match provided {
+        Some(provided) if bool::from(provided.as_bytes().ct_eq(expected.as_bytes())) => {
+            DeployKeyCheck::Accepted
+        }
+        _ => DeployKeyCheck::Rejected,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{verify_deploy_key, DeployKeyCheck};
+
+    const KEY: &str = "0123456789abcdef0123";
+
+    #[test]
+    fn unset_empty_or_short_server_key_never_accepts_a_request() {
+        for expected in ["", "   ", "short-key", "0123456789abcde"] {
+            for provided in [None, Some(""), Some(expected), Some(KEY)] {
+                assert_eq!(
+                    verify_deploy_key(provided, expected),
+                    DeployKeyCheck::Unconfigured,
+                    "expected={expected:?} provided={provided:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_exact_configured_key_is_accepted() {
+        assert_eq!(verify_deploy_key(Some(KEY), KEY), DeployKeyCheck::Accepted);
+        for provided in [
+            None,
+            Some(""),
+            Some("0123456789abcdef012"),
+            Some("0123456789abcdef01234"),
+            Some("0123456789ABCDEF0123"),
+            Some(" 0123456789abcdef0123"),
+        ] {
+            assert_eq!(
+                verify_deploy_key(provided, KEY),
+                DeployKeyCheck::Rejected,
+                "{provided:?}"
+            );
+        }
+    }
 }

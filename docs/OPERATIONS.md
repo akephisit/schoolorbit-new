@@ -2562,6 +2562,9 @@ After permission changes:
 
 Frontend route metadata is synchronized explicitly after each successful tenant frontend
 deployment. Provide matching backend and workflow `DEPLOY_KEY` values plus `SUBDOMAIN`.
+`DEPLOY_KEY` must be at least 16 characters. Production Compose supplies no fallback, and the
+synchronization endpoint refuses every request while the backend key is missing or shorter; it
+compares the header in constant time.
 Synchronization is transactional: frontend route identity is marked `managed_by =
 'frontend'`, cleanup is limited to stale frontend-owned rows, and school-owned names,
 icons, placement, active state, ordering, and custom menu records remain unchanged. Treat a
