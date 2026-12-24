@@ -89,7 +89,7 @@ services:
       SCHOOL_ALLOWED_DEV_ORIGINS: ${SCHOOL_ALLOWED_DEV_ORIGINS}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY}
       BLIND_INDEX_KEY: ${BLIND_INDEX_KEY}
-      DEPLOY_KEY: ${DEPLOY_KEY:-local-dev-key-change-me}
+      DEPLOY_KEY: ${DEPLOY_KEY}
 
       # Cloudflare R2
       R2_ACCOUNT_ID: ${R2_ACCOUNT_ID}

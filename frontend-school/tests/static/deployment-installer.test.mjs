@@ -131,6 +131,44 @@ test('single School process receives bounded directory and Calendar/Auth admissi
 	}
 });
 
+test('production compose never supplies a fallback value for a secret', async () => {
+	// A fallback is public text: an unset production secret must stay empty so the service
+	// fails closed instead of accepting a value anyone can read in the repository.
+	const compose = await readRepo('podman-compose.yml');
+	const fallbacks = [
+		...compose.matchAll(
+			/^\s*([A-Z0-9_]*(?:SECRET|KEY|TOKEN|PASSWORD)[A-Z0-9_]*):\s*\$\{\1:?-([^}]*)\}/gm
+		)
+	]
+		.filter(([, , fallback]) => fallback !== '')
+		.map(([, name]) => name);
+	assert.deepEqual(fallbacks, []);
+	assert.match(compose, /^\s*DEPLOY_KEY:\s*\$\{DEPLOY_KEY\}\s*$/m);
+	const config = await readRepo('scripts/lib/schoolorbit-installer/config.sh');
+	const vps = await readRepo('scripts/lib/schoolorbit-installer/vps.sh');
+	assert.match(config, /SO_REQUIRED_SECRETS[\s\S]*DEPLOY_KEY/);
+	assert.match(vps, /_dotenv_line DEPLOY_KEY/);
+
+	// Route sync runs inside maintenance, so the backend release refuses an unusable key first.
+	const deploy = await readRepo('scripts/lib/pipeline-remote/school-deploy-backend.sh');
+	const keyCheck = deploy.indexOf('deploy_key="$(runtime_env_value DEPLOY_KEY)"');
+	assert.ok(keyCheck > 0, 'backend release validates DEPLOY_KEY');
+	assert.ok(keyCheck < deploy.indexOf('\nif ! enter_maintenance ||'));
+	assert.ok(keyCheck < deploy.indexOf('\nenter_maintenance\n'));
+	const guard = deploy.slice(keyCheck, deploy.indexOf('\nfi\n', keyCheck));
+	assert.match(guard, /\$\{#deploy_key\}" -lt 16/);
+	assert.match(guard, /change\.\?me\|replace\.\?me\|placeholder\|test-only/);
+	assert.doesNotMatch(guard, /echo[^\n]*\$deploy_key/);
+	for (const file of [
+		'compose.local.yml',
+		'.env.example',
+		'backend-school/.env.example',
+		'frontend-school/.env.example'
+	]) {
+		assert.doesNotMatch(await readRepo(file), /DEPLOY_KEY[=:][^\n]*change-me/, file);
+	}
+});
+
 test('school session runtime is independent of Admin opaque sessions', async () => {
 	for (const file of ['compose.local.yml', 'podman-compose.yml']) {
 		const compose = await readRepo(file);

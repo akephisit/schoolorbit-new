@@ -113,7 +113,7 @@ services:
       - SCHOOL_ALLOWED_DEV_ORIGINS=${SCHOOL_ALLOWED_DEV_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
       - ENCRYPTION_KEY=${ENCRYPTION_KEY:-change-this-encryption-key-in-production}
       - BLIND_INDEX_KEY=${BLIND_INDEX_KEY:-change-this-blind-index-key-in-production}
-      - DEPLOY_KEY=${DEPLOY_KEY:-local-dev-key-change-me}
+      - DEPLOY_KEY=${DEPLOY_KEY:-}
       # Cloudflare R2
       - R2_ACCOUNT_ID=${R2_ACCOUNT_ID:-}
       - R2_ACCESS_KEY_ID=${R2_ACCESS_KEY_ID:-}
