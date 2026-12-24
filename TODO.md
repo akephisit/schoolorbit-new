@@ -147,10 +147,20 @@ This file is the single active backlog for verified, unfinished technical work t
   - Pin third-party actions and mutable package sources to immutable versions.
   - Add Rust advisory scanning, JavaScript audit policy, CodeQL or equivalent static analysis, secret scanning, SBOM generation, and artifact signing.
   - Define how vulnerabilities are triaged, waived with expiry, and verified after upgrades.
+  - Clear the remaining frontend dev and deploy tooling advisories. None of these is bundled into the workers:
+    - wrangler 4.153.0 or later fixes the `miniflare`-pinned `undici` and `ws`.
+    - `cross-spawn` 7.1.1, which is Windows-only.
+    - Major upgrades of the `typescript-eslint`/`minimatch`/`glob` chain, keeping CI-004's eslint-plugin-svelte pin.
 
 - [ ] **CI-003: Retire unresolved School dependency advisories.**
-  - Track [`rsa` RUSTSEC-2023-0071 / CVE-2023-49092](https://rustsec.org/advisories/RUSTSEC-2023-0071.html), which has no fixed stable release and enters through `web-push → jwt-simple → superboring → rsa`. The current VAPID implementation uses ES256; that observation does not prove the transitive advisory cannot become reachable. Reassess upstream fixes and cryptographic call paths without suppressing the audit finding.
+  - Retire the remaining School notification-crypto advisories. Both enter through `web-push 0.11.0 → jwt-simple 0.12`, and `web-push` has no newer release:
+    - [`rsa` RUSTSEC-2023-0071 / CVE-2023-49092](https://rustsec.org/advisories/RUSTSEC-2023-0071.html) arrives through `superboring 0.1.17`. A fixed `superboring 0.1.19 → rsa 0.10` exists, but it conflicts with the current `rand` resolution.
+    - [`crypto-bigint 0.5.5` RUSTSEC-2026-0387](https://rustsec.org/advisories/RUSTSEC-2026-0387.html) arrives through the `elliptic-curve 0.13` stack (`p256`/`k256`/`p384`). Only 0.7.6 and later are fixed. This path is used for ES256 VAPID signing.
+    - The current VAPID implementation uses ES256, but that does not prove the RSA path can never become reachable.
+    - Evaluate an upstream `web-push` release, a maintained fork, or replacing VAPID JWT signing. Do not suppress either audit finding.
+  - `libsqlite3-sys 0.37.0` ([RUSTSEC-2026-0459](https://rustsec.org/advisories/RUSTSEC-2026-0459.html)) appears in both backend lockfiles only through optional `sqlx-sqlite`, and is not compiled for any target. Remove it from the lockfiles when sqlx allows, and keep confirming it stays out of the build graph.
   - Evaluate maintained replacements or upstream fixes for latest-stable [`rustybuzz` RUSTSEC-2026-0206](https://rustsec.org/advisories/RUSTSEC-2026-0206.html), [`ttf-parser` RUSTSEC-2026-0192](https://rustsec.org/advisories/RUSTSEC-2026-0192.html), and transitive [`paste` RUSTSEC-2024-0436](https://rustsec.org/advisories/RUSTSEC-2024-0436.html). Keep typography changes scoped and preserve Thai shaping, glyph outlines, font inspection, and document/image rendering.
+  - ExcelJS 4.4.0 pins `unzipper ^0.10.11`, so the npm audit keeps reporting [unzipper GHSA-2756-j7rr-9464](https://github.com/advisories/GHSA-2756-j7rr-9464) (Zip Slip) for frontend-school production dependencies. The browser bundle that the client loads contains no unzipper code, and the SSR build stubs ExcelJS. Recheck this whenever ExcelJS or its loading path changes.
   - Review upstream ExcelJS browser artifacts for [uuid GHSA-w5hq-g745-h8pq](https://github.com/advisories/GHSA-w5hq-g745-h8pq). The scoped `uuid` override fixes the resolved npm graph, but ExcelJS 4.4.0 ships a prebuilt browser bundle containing older uuid v3/v5 code; only its v4 caller is currently observed. An upstream or reviewed bundle fix must remove the bundled affected code while preserving browser XLSX import/export. A clean npm audit does not establish that bundled code is absent.
   - Done when the affected dependencies are removed or maintained fixed releases resolve the findings, with notification cryptography, Thai typography, and file-inspection regressions verified, an unsuppressed RustSec audit recorded, and the ExcelJS browser artifact independently checked.
 
